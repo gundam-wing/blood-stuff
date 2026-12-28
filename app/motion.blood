@@ -1,0 +1,189 @@
+namespace winter
+
+// Metres and playback seconds. Solve once at startup so skipping a frame,
+// scrubbing the camera or replaying cannot change the trajectory.
+const GRAVITY:f64=9.81
+const HZ:f64=200.0
+const STEP:f64=1.0/HZ
+
+// Mean channel surface, excluding high frequency chop and bank setbacks.
+fn waterline(p:P3)->f64 {
+    let ledges=lips(p.x,p.y)
+    drops(ledges.0,ledges.1)+river_slope(p.y)
+}
+// The field in scene.vert advects at .33/.28 m/s in the compressed
+// travel coordinate. Follow the bend and slope, slowing at depth.
+fn flow_at(p:P3)->P3 {
+    let y=p.y
+    let travel=1.0-0.84*ramp_slope(y,8.63,10.82)-0.68*ramp_slope(y,13.87,15.65)
+    let speed=(0.33/0.28)/travel*(1.0-0.89*ramp(waterline(p)-p.z,0.08,1.25))
+    let dx=(center(y-0.1)-center(y+0.1))*5.0
+    let d=p3(dx,-1.0,0.0).mul(0.1)
+    let dz=(waterline(p.add(d))-waterline(p.sub(d)))*5.0
+    p3(dx,-1.0,dz).mul(speed)
+}
+fn ramp_slope(y:f64,a:f64,b:f64)->f64 {
+    let x=clamp((y-a)/(b-a))
+    6.0*x*(1.0-x)/(b-a)
+}
+
+// Steering targets apply only in water. Current and muscular effort
+// determine how closely the fish can track them.
+fn guide(sec:f64)->P3 {
+    let times=[0.0f64,1.35,2.1,2.48,2.79,3.2,3.52,3.84,4.25,4.58,4.9,5.16,5.55,6.12,6.68,6.95,7.3]
+    let xs=[2.0f64,2.5,2.65,2.89,2.94,2.86,2.66,2.40,2.03,1.95,1.49,1.06,0.26,-0.47,-0.71,-0.72,-0.72]
+    let ys=[20.66f64,18.1,16.83,15.85,14.69,13.61,13.22,12.55,11.57,11.14,10.35,9.42,8.14,7.3,6.77,6.75,6.75]
+    let zs=[2.82f64,2.77,2.74,2.74,2.68,1.67,1.52,1.55,1.57,1.68,1.79,1.20,-0.38,-1.10,-1.27,-1.06,-0.25]
+    p3(curve(times,xs,sec),curve(times,ys,sec),curve(times,zs,sec))
+}
+
+@derive(Copy)
+struct Stroke {
+    pos:P3=P3 {},vel:P3=P3 {},cycles:f64=0.0,effort:f64=0.0,wet:f64=0.0
+}
+@derive(Copy)
+struct Contact { at:P3=P3 {},sec:f64=0.0,power:f64=0.0 }
+struct Motion {
+    path:Vec<Stroke>
+    apex:f64
+    events:[Contact;6]=[Contact {};6]
+}
+
+fn cap(v:P3,limit:f64)->P3 { v.mul(limit/v.norm().max(limit)) }
+// Each probe represents a slice of the body at a signed distance from
+// its centre. Precompute rest geometry once for the immersion estimates.
+@derive(Copy)
+struct Probe { offset:f64=0.0,radius:f64=0.0,weight:f64=0.0 }
+fn Stroke.advance(q:Stroke,sec:f64,body:[Probe])->Stroke {
+    let p=q.pos
+    let v=q.vel
+    let axis=v.unit()
+    // Displaced volume of a tapered body. The last tail stroke can
+    // still push on the water well after the head has broken through.
+    let wet=0.0
+    let tail=0.0
+    for probe in body {
+        let at=p.add(axis.mul(probe.offset))
+        tail=ramp(waterline(at)-at.z,-probe.radius,probe.radius)
+        wet+=tail*probe.weight
+    }
+    wet=clamp(wet)
+    let relative=v.sub(flow_at(p))
+    let drag=relative.mul(-0.56*relative.norm()*wet)
+    let target=guide(sec)
+    let cruise=guide(sec+0.025).sub(guide(sec-0.025)).mul(20.0)
+    let steer=cap(target.sub(p).mul(67.0).add(cruise.sub(v).mul(13.0)),18.0)
+    // Coast over the two lips. During launch the tail powers a brief
+    // burst instead of trying to track the submerged steering target.
+    let launch=ramp(sec,3.53,3.67)*(1.0-ramp(sec,4.0,4.22))
+    let breach=ramp(sec,6.64,6.76)
+    let glide=ramp(sec,2.51,2.68)*(1.0-ramp(sec,2.97,3.18))
+        +ramp(sec,4.80,4.99)*(1.0-ramp(sec,5.26,5.48))
+    let kick=p3(0.3,-8.0,19.4).mul(bell(sec,3.68,0.092))
+        .add(p3(1.43,2.83,29.4).mul(bell(sec,6.88,0.155)))
+    let thrust=steer.mul(wet*(1.0-launch-breach-glide)).add(kick.mul(tail))
+    let acc=drag.add(thrust).add(p3(0.0,0.0,GRAVITY*(wet-1.0)))
+    // Phase integrates effort and water-relative speed. The tail relaxes
+    // during a glide, then trails with residual motion out of the water.
+    let load=thrust.norm()
+    let hz=(1.55+0.96*relative.norm()*wet+0.13*load).min(6.0)
+    let drive=(0.43+0.48*wet+0.029*load-0.4*glide).max(0.28).min(1.48)
+    Stroke {
+        pos:p.add(v.mul(STEP)).add(acc.mul(0.5*STEP*STEP))
+        vel:v.add(acc.mul(STEP))
+        cycles:q.cycles+STEP*hz
+        effort:mix(q.effort,drive,0.095)
+        wet
+    }
+}
+fn simulate()->Motion {
+    let path:Vec<Stroke>=[]
+    let body:[Probe;9]=[Probe {};9]
+    let volume=0.0
+    for i in 0..9 {
+        let x=i.to_f64()*0.11+0.04
+        let radius=curve(BX,BB,x)
+        let weight=radius*curve(BX,BW,x)
+        body[i]=Probe {offset:(0.39-x)*0.95,radius,weight}
+        volume+=weight
+    }
+    for i in 0..9 {body[i].weight=body[i].weight/volume}
+    let q=Stroke {pos:guide(0.0),vel:p3(0.4,-1.88,-0.03),effort:0.92}
+    let apex=8.2
+    for i in 0..(apex*HZ).to_u64() {
+        let sec=i.to_f64()*STEP
+        let next=q.advance(sec,body)
+        q.wet=next.wet
+        path.push(q)
+        q=next
+        // Suspend at the top of the breach. Only the transformation can
+        // take over here, after gravity has spent the upward momentum.
+        if sec>BREACH_SECONDS && q.wet==0.0 && q.vel.z<=0.0 {
+            apex=(i+1).to_f64()*STEP+q.vel.z/GRAVITY
+            break
+        }
+    }
+    path.push(q)
+    let m=Motion {path:move path,apex}
+    m.events[0]=m.crossing(2.88,3.18,false)
+    m.events[1]=m.crossing(5.36,5.65,false)
+    m.events[2]=m.crossing(6.95,7.22,true)
+    // The creature's scripted landing happens after the clock returns to 1:1.
+    m.events[3]=Contact {at:p3(POOL_X,POOL_Y,0.02),sec:DROP+0.42-RUN_GAIN,power:1.0}
+    m.events[4]=m.crossing(3.50,3.90,true)
+    m.events[5]=m.crossing(4.11,4.55,false)
+    m
+}
+fn Motion.sample(m:Motion,sec:f64)->Stroke {
+    let f=sec.max(0.0).min(m.apex)*HZ
+    let i=f.floor().to_u64()
+    let a=m.path[i]
+    if i+1>=m.path.len() {return a}
+    let b=m.path[i+1]
+    let u=f-i.to_f64()
+    let v=a.vel.lerp(b.vel,u)
+    Stroke {pos:a.pos.add(a.vel.add(v).mul(0.5*u*STEP)),vel:v,
+        cycles:mix(a.cycles,b.cycles,u),effort:mix(a.effort,b.effort,u),wet:mix(a.wet,b.wet,u)}
+}
+
+// Integrate the mass of elliptical slices through the skinned rest shape.
+// Moving the tail or rolling the fish cannot deflect the airborne path.
+fn Pose.body_center(p:Pose)->P3 {
+    let total=P3 {}
+    let volume=0.0
+    for i in 0..32 {
+        let x=(i.to_f64()+0.5)/32.0
+        let back=curve(BX,BT,x)
+        let belly=curve(BX,BB,x)
+        let weight=curve(BX,BW,x)*(back+belly)
+        let rest=p3(x,0.0,(back-belly)*0.5)
+        let bind=bind_at(JF,x)
+        let a=bind.a.to_u64()
+        let b=bind.b.to_u64()
+        let left=p.at(a,rest,joint(if a==0 {0}else{a-1},0.0))
+        let right=p.at(b,rest,joint(if b==0 {0}else{b-1},0.0))
+        total=total.add(left.lerp(right,bind.w).mul(weight))
+        volume+=weight
+    }
+    total.mul(1.0/volume)
+}
+fn Motion.nose(m:Motion,sec:f64)->P3 {
+    let p=m.perform(sec,P3 {})
+    p.at(0,P3 {},joint(0,0.0))
+}
+// The intervals identify individual pools, not event times. Solve for the
+// crossing of the posed snout, then measure speed relative to the surface.
+fn Motion.crossing(m:Motion,start:f64,end:f64,rising:bool)->Contact {
+    let lo=start
+    let hi=end
+    for i in 0..12 {
+        let mid=(lo+hi)*0.5
+        let p=m.nose(mid)
+        if (p.z>waterline(p))==rising {hi=mid}else{lo=mid}
+    }
+    let sec=(lo+hi)*0.5
+    let a=m.nose(sec-STEP)
+    let b=m.nose(sec+STEP)
+    let speed=((b.z-waterline(b))-(a.z-waterline(a))).abs()/(2.0*STEP)
+    Contact {at:m.nose(sec),sec,power:(0.27+0.19*speed).min(1.25)}
+}

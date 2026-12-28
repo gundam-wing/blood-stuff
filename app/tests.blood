@@ -100,9 +100,10 @@ test "limbs stay folded inside the trout until it changes" {
 
 test "every joint moves continuously through the whole story" {
     let eye=p3(-0.7,4.0,1.0)
-    let last=perform(0.0,eye)
+    let motion=simulate()
+    let last=motion.perform(0.0,eye)
     for i in 1..3200 {
-        let now=perform(i.to_f64()/60.0,eye)
+        let now=motion.perform(i.to_f64()/60.0,eye)
         for b in 0..BONES {
             let p=now.place[b]
             assert p.x>-6.0 && p.x<6.0 && p.z>-3.0 && p.z<5.0
@@ -116,16 +117,72 @@ test "every joint moves continuously through the whole story" {
 }
 
 test "the trout runs both falls before it leaves the plunge pool" {
-    let y=swim(0.0).y
-    for i in 1..340 {
-        let now=swim(i.to_f64()*0.05)
+    let m=simulate()
+    let y=m.sample(0.0).pos.y
+    for i in 1..134 {
+        let now=m.sample(i.to_f64()*0.05).pos
         assert now.y<=y+0.0001
         y=now.y
     }
-    assert swim(4.0).y>15.6 && swim(4.0).z>2.6
-    assert swim(8.0).y<14.3 && swim(8.0).z<1.9
-    assert swim(13.5).y<9.1 && swim(13.5).z<0.0
-    assert swim(18.5).z>1.3
+    assert m.sample(2.0).pos.y>15.6 && m.sample(2.0).pos.z>2.6
+    assert m.sample(3.4).pos.y<14.3 && m.sample(3.4).pos.z<1.9
+    assert m.sample(5.7).pos.y<9.1 && m.sample(5.7).pos.z<0.0
+    assert m.nose(7.9).z>1.3
+}
+
+test "the posed trout follows gravity in playback seconds until reentry or suspension" {
+    let m=simulate()
+    assert m.apex>7.45 && m.apex<7.8
+    assert m.sample(m.apex).vel.z.abs()<0.00001
+    // Check the actual skeleton, including off-grid samples. A tail beat,
+    // camera retiming or a different display rate must not bend the arc.
+    for start in [2.84f64,3.96,7.27] {
+        let duration=if start<3.0 {0.15f64}else{0.30}
+        let q=m.sample(start)
+        for i in 0..18 {
+            let dt=duration*i.to_f64()/17.0
+            let sec=start+dt
+            let pose=m.perform(sec,P3 {})
+            let expected=q.pos.add(q.vel.mul(dt)).sub(p3(0.0,0.0,4.905*dt*dt))
+            assert m.sample(sec).wet==0.0
+            assert pose.body_center().sub(expected).norm()<0.00001
+            assert m.wake_at(sec,pose).1==0.0
+        }
+    }
+    assert m.perform(8.3,P3 {}).body_center().z>1.0
+}
+
+test "spray begins at the moving snout on the water surface and ages in seconds" {
+    let m=simulate()
+    let last=0.0
+    for i in [0u64,4,5,1,2] {
+        let hit=m.events[i]
+        assert hit.sec>last
+        last=hit.sec
+        assert (hit.at.z-waterline(hit.at)).abs()<0.001
+        let a=m.nose(hit.sec-0.01)
+        let b=m.nose(hit.sec+0.01)
+        let rising=i==2 || i==4
+        assert (a.z<waterline(a))==rising
+        assert (b.z>waterline(b))==rising
+        assert (m.splash(hit.sec+0.1,i).age-0.1).abs()<0.00001
+        assert hit.power>0.35 && hit.power<=1.25
+    }
+    assert m.events[1].power>m.events[5].power
+}
+
+test "the swimming stroke builds into takeoff then coasts with no water contact" {
+    let m=simulate()
+    let cruise=m.sample(1.0)
+    let kick=m.sample(3.70)
+    let coast=m.sample(4.10)
+    assert cruise.wet>0.75 && cruise.wet<1.0
+    assert kick.effort>cruise.effort && kick.effort>coast.effort
+    assert kick.vel.z>2.0 && kick.wet>0.5 && coast.wet==0.0
+    assert m.nose(3.70).z>waterline(m.nose(3.70))
+    assert kick.cycles-m.sample(3.6).cycles>coast.cycles-m.sample(4.0).cycles
+    assert (coast.pos.z-waterline(coast.pos))>0.4
+    assert m.sample(4.56).wet>0.9
 }
 
 test "the story starts by itself, replays, and respects reduced motion" {
@@ -165,13 +222,14 @@ test "wrists and ankles never thin to a thread while the limbs grow" {
 test "run accelerates without a jump in the camera or the clock" {
     let prev=0.0
     let speed=story_clock(0.01)*100.0
-    let eye=chase(0.0).eye()
+    let motion=simulate()
+    let eye=motion.chase(0.0).eye()
     for i in 1..1201 {
         let t=story_clock(i.to_f64()*0.01)
         let rate=(t-prev)*100.0
         assert rate>0.88 && rate<3.0
         assert (rate-speed).abs()<0.035
-        let next=chase(t).eye()
+        let next=motion.chase(i.to_f64()*0.01).eye()
         assert next.sub(eye).norm()<0.085
         eye=next
         prev=t
@@ -188,9 +246,10 @@ fn attached(p:Pose,bone:u64,at:P3)->P3 {
     p.turn[bone].turn(at).mul(p.size).add(shift)
 }
 test "jaw, neck, wrists and ankles remain joined throughout growth" {
-    for i in 0..261 {
-        let t=20.0+i.to_f64()*0.05
-        let p=perform(t,chase(t).eye())
+    let motion=simulate()
+    for i in 0..271 {
+        let sec=9.5+i.to_f64()*0.05
+        let p=motion.perform(sec,motion.chase(sec).eye())
         let neck=joint(0,ripen(p.grown.body))
         let hinge=HINGE_F.lerp(HINGE_M,ripen(p.grown.head))
         assert attached(p,0,neck).sub(attached(p,1,neck)).norm()<0.00001
@@ -259,23 +318,23 @@ test "pausing and replaying reset neither the river nor the pose unexpectedly" {
 }
 
 test "the first jump clears the pool quickly and the breach burst drains before growth" {
-    assert story_clock(3.68)==8.5 && story_clock(4.12)==9.74
-    assert splash(story_clock(3.8),4).age>0.0
-    assert splash(story_clock(4.18),5).age>0.0
-    let spray=splash(LEAP,2)
-    assert spray.age==0.0
+    let m=simulate()
+    assert m.splash(3.8,4).age>0.0
+    assert m.splash(4.4,5).age>0.0
+    let spray=m.splash(BREACH_SECONDS,2)
+    assert spray.age.abs()<0.06
     let flight=SPRAY_LIFE-0.10
     assert 3.6*spray.power*flight-4.905*flight*flight < -0.02
-    assert splash(LEAP+0.55,2).age>0.54 && runoff(LEAP+0.55)>0.0
+    assert m.splash(7.59,2).age>0.48 && runoff(LEAP+0.55)>0.0
     for i in 0..113 {
         let t=20.6+i.to_f64()*0.05
         assert runoff(t)==0.0
-        for j in 0..SPLASHES {
-            let age=splash(t,j).age
+        for j in 0..m.events.len() {
+            let age=m.splash(t-RUN_GAIN,j).age
             assert age<0.0 || age>SPRAY_LIFE
         }
     }
-    assert splash(DROP+0.6,3).age>0.0 && runoff(DROP+0.6)>0.0
+    assert m.splash(DROP+0.6-RUN_GAIN,3).age>0.0 && runoff(DROP+0.6)>0.0
 }
 test "heart phase travels forward continuously through the change and the idle pose" {
     let last=heartbeat(20.0)
@@ -362,10 +421,10 @@ test "saliva threads remain bound to both jaws" {
 
 test "the final grin follows the lens and the mouth tap leaves the skull fixed" {
     for cam in [Camera {},Camera {yaw:-0.42,pitch:0.58,zoom:1.65},Camera {yaw:0.47,pitch:0.32,zoom:1.25}] {
-        let st=State {renderer:Renderer.new(),story:53.22,cam}
+        let st=State {renderer:Renderer.new(),story:53.22,elapsed:53.22-RUN_GAIN,cam}
         let shot=Shot {view:st.view(),story:st.story,zoom:cam.zoom}
         let lens=lensing(shot,1170.0,2532.0)
-        let pose=perform(st.story,lens.eye)
+        let pose=st.renderer.motion.perform(st.elapsed,lens.eye)
         let hit=mouth_target(pose,lens,390.0,844.0)
         // A lower central incisor is rigged to the other side of the hinge.
         let q=pose.at(JAW,p3(0.068,0.005,-0.005),HINGE_M).sub(lens.eye)
@@ -382,14 +441,14 @@ test "the final grin follows the lens and the mouth tap leaves the skull fixed" 
         pose.react(GAPE_DURATION-0.4)
         assert pose.at(JAW,chin,HINGE_M).sub(original).norm()>0.10
         assert pose.place[JAW]==pivot && pose.at(0,EYE_M,joint(0,1.0))==skull
-        let idle=perform(st.story,lens.eye)
+        let idle=st.renderer.motion.perform(st.elapsed,lens.eye)
         idle.react(0.0)
         assert idle.at(JAW,chin,HINGE_M)==original
     }
 }
 
 test "only a single tap on the finished grin triggers one open and close cycle" {
-    let st=State {renderer:Renderer.new(),ready:true,animated:false,story:FINALE-0.1,gloom:1.0}
+    let st=State {renderer:Renderer.new(),ready:true,animated:false,story:FINALE-0.1,elapsed:FINALE-0.1-RUN_GAIN,gloom:1.0}
     st.renderer.stage=6
     let cmds=web.Cmds.new<Msg>()
     let lip="312,448,312,448,558,918,1,1,0"
@@ -399,6 +458,7 @@ test "only a single tap on the finished grin triggers one open and close cycle" 
     let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
     assert st.gape_left==0.0
     st.story=53.22
+    st.elapsed=53.22-RUN_GAIN
     st.cam.zoom=1.9
     st.dirty=true
     let _=notify(mut st,1,1,"1200,0,2,558,918,0",mut cmds)

@@ -5,6 +5,7 @@ namespace winter
 // Buffers 3/4 hold the trout and 5 its spray. Textures 8/9 are the trout on its
 // own, for refraction, and 10 is the shadow it casts on itself.
 struct Renderer {
+    motion:Motion
     stage:u32=0
     offset:u64=0
     vertices:std.bytes.Bytes
@@ -23,9 +24,9 @@ const DROPLETS:u32=2400
 // What to show: the camera, its zoom and where the story has reached. A
 // negative time leaves the stage empty.
 @derive(Copy)
-struct Shot { view:View=View {},zoom:f64=1.0,close:bool=false,story:f64=-1.0,gloom:f64=0.0,gape_left:f64=0.0 }
+struct Shot { view:View=View {},zoom:f64=1.0,close:bool=false,story:f64=-1.0,elapsed:f64=0.0,gloom:f64=0.0,gape_left:f64=0.0 }
 fn Renderer.new() -> Renderer {
-    Renderer { vertices:std.bytes.Bytes.new(),indices:std.bytes.Bytes.new() }
+    Renderer { motion:simulate(),vertices:std.bytes.Bytes.new(),indices:std.bytes.Bytes.new() }
 }
 fn Renderer.static_draw(r:Renderer,mut g:web.GpuBuf) {
     g.indexed(2,0,r.first)
@@ -217,20 +218,20 @@ fn Renderer.cast(r:Renderer,mut g:web.GpuBuf,p:Pose,l:Lensing,time:f64) {
     l.send(mut g)
     g.indexed(4,0,r.body)
 }
-fn spray(mut g:web.GpuBuf,p:Pose,l:Lensing,t:f64,time:f64) {
+fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64) {
     g.use_program(7)
     attribs_from(mut g,5)
     l.send(mut g)
     g.uniform_1f("time",time.to_f32())
     g.uniform_1f("dread",p.grown.dread.to_f32())
-    for i in 0..SPLASHES {
-        let q=splash(t,i)
+    for i in 0..m.events.len() {
+        let q=m.splash(sec,i)
         if q.age<=0.0 || q.age>SPRAY_LIFE { continue }
         g.uniform_4f("burst",q.at.x.to_f32(),q.at.y.to_f32(),q.at.z.to_f32(),q.age.to_f32())
         g.uniform_1f("power",q.power.to_f32())
         g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
     }
-    let wet=runoff(t)
+    let wet=runoff(story_clock(sec))
     if wet>0.0 {
         g.uniform_4f("burst",p.focus.x.to_f32(),p.focus.y.to_f32(),p.focus.z.to_f32(),wet.to_f32())
         g.uniform_1f("power",-1.0)
@@ -263,7 +264,7 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     }
     let l=lensing(shot,w,h)
     let on_stage=shot.story>=0.0
-    let p=if on_stage {perform(shot.story,l.eye)}else{Pose {}}
+    let p=if on_stage {r.motion.perform(shot.elapsed,l.eye)}else{Pose {}}
     if shot.story>=FINALE {
         p.react(shot.gape_left)
         r.mouth=mouth_target(p,l,ev.vw,ev.vh)
@@ -305,11 +306,11 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     }
     g.bind_texture(3,4,"bank")
     g.uniform_1f("time",time.to_f32())
-    let ripple:(P3,f64)=if on_stage {wake_at(shot.story,p)}else{(P3 {},0.0f64)}
+    let ripple:(P3,f64)=if on_stage {r.motion.wake_at(shot.elapsed,p)}else{(P3 {},0.0f64)}
     g.uniform_4f("wake",ripple.0.x.to_f32(),ripple.0.y.to_f32(),ripple.0.z.to_f32(),ripple.1.to_f32())
     g.uniform_1f("present",if visible {1.0}else{0.0})
     g.indexed(2,r.first,r.last-r.first)
-    if on_stage { spray(mut g,p,l,shot.story,time) }
+    if on_stage { r.motion.spray(mut g,p,l,shot.elapsed,time) }
     g.bind_fbo(0)
     g.depth_test(false,false)
     g.use_program(3)

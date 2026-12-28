@@ -1,7 +1,7 @@
 namespace winter
 
 // The performance. Every value below is a pure function of story time, so it
-// can be paused, replayed and tested without integrating any state.
+// can be paused, replayed and tested against the same simulated swim.
 
 @derive(Copy)
 struct Quat { x:f64=0.0,y:f64=0.0,z:f64=0.0,w:f64=1.0 }
@@ -69,8 +69,8 @@ const POOL_Y:f64=6.75
 const LEAP:f64=17.0
 const DROP:f64=26.2
 
-// Seconds of playback to route time. Carry momentum through the first
-// falls and the mid-pool arc, ease into the breach, then run at 1:1.
+// Retiming controls the camera, lighting and transformation. All physical
+// movement and water contact use unscaled playback seconds.
 const BREACH_SECONDS:f64=7.04
 const RUN_GAIN:f64=10.5
 fn story_clock(elapsed:f64)->f64 {
@@ -78,31 +78,6 @@ fn story_clock(elapsed:f64)->f64 {
     curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.76,9.0,10.0,11.0],
           [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,18.1,19.5,20.5,21.5],elapsed)
 }
-
-// Snout position. The body is threaded along the same path behind it.
-const PT:[f64;36]=[-4.0,0.0,2.0,4.0,5.2,5.75,6.2,6.6,7.0,7.8,8.5,8.80,9.02,9.27,9.52,9.74,10.0,10.8,11.5,11.9,12.25,12.6,12.9,13.3,14.0,15.2,16.2,16.7,17.0,17.3,17.65,18.1,18.7,19.5,60.0,61.0]
-const PX:[f64;36]=[1.95,2.05,2.46,2.72,2.93,2.98,2.96,2.92,2.86,2.60,2.46,2.36,2.27,2.17,2.07,1.99,1.93,1.80,1.62,1.36,1.02,0.66,0.42,0.12,-0.30,-0.62,-0.70,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72]
-const PY:[f64;36]=[24.0,20.3,18.6,16.9,15.85,15.2,14.55,14.0,13.6,13.05,12.78,12.55,12.30,11.97,11.65,11.42,11.25,11.05,10.75,10.2,9.55,8.95,8.55,8.15,7.6,7.0,6.78,6.75,6.75,6.75,6.75,6.75,6.75,6.75,6.75,6.75]
-const PZ:[f64;36]=[2.90,2.82,2.79,2.755,2.75,2.80,2.58,2.08,1.70,1.66,1.60,1.84,2.10,2.25,2.10,1.80,1.62,1.735,1.80,1.88,1.66,0.95,0.20,-0.34,-0.72,-1.25,-1.10,-0.55,-0.02,0.62,1.14,1.41,1.50,1.51,1.51,1.51]
-fn path_sample(t:f64)->P3 {
-    p3(curve(PT,PX,t),curve(PT,PY,t),curve(PT,PZ,t))
-}
-fn swim(t:f64)->P3 {
-    // Smooth acceleration across the keyed path. Small cross-current
-    // corrections are shared by every joint as it reaches this point.
-    let a=path_sample(t-0.115)
-    let b=path_sample(t+0.115)
-    let run=1.0-ramp(t,11.0,13.0)
-    let drift=0.088*s(t*1.28)+0.034*s(t*2.26+0.7)
-    let bob=0.012*s(t*2.3)*(1.0-ramp(t,15.2,16.7))
-    path_sample(t).mul(0.5).add(a.add(b).mul(0.25)).add(p3(drift*run,0.0,bob))
-}
-// Accumulated tail beats and their reach. Bursts at each lip, a slow scull
-// while it holds station, then a convulsion in the air.
-const BT_T:[f64;15]=[-4.0,0.0,4.8,6.6,9.0,11.0,12.2,14.0,16.6,18.0,19.5,22.0,26.0,40.0,70.0]
-const BT_N:[f64;15]=[-5.6,0.0,6.65,9.18,12.48,14.85,17.20,18.75,22.5,26.6,29.4,31.0,35.0,42.0,58.0]
-const AM_T:[f64;14]=[-4.0,4.6,5.8,7.0,9.4,11.0,11.7,12.7,13.6,17.0,18.3,19.6,22.0,27.0]
-const AM_V:[f64;14]=[0.85,1.05,0.60,0.94,0.90,0.76,1.12,0.47,0.97,1.35,1.12,0.82,0.52,0.0]
 
 @derive(Copy)
 struct Growth { body:f64=0.0,arms:f64=0.0,legs:f64=0.0,head:f64=0.0,hoses:f64=0.0,dread:f64=0.0 }
@@ -153,39 +128,33 @@ fn heartbeat(t:f64)->f64 {
                    [0.0f64,25.0,33.0,40.0,47.0,52.0,57.0,62.0,68.0],t)+(t-52.0).max(0.0)
     beat-beat.floor()
 }
-fn perform(t:f64,eye:P3)->Pose {
+fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
+    let t=story_clock(sec)
     let g=growth(t)
     let gb=ripen(g.body)
     let gh=ripen(g.head)
     let size=mix(0.95,1.15,ramp(t,20.5,29.0))
     let p=Pose {size,grown:g,beat_phase:heartbeat(t)}
     let fit=ramp(t,20.4,22.5)*(1.0-0.75*ramp(t,27.5,31.0))*(1.0-0.75*ramp(t,33.0,36.0))
-    // Thread the trout's joints along the distance it has already swum.
+    let q=m.sample(sec)
+    let held=ramp(sec,m.apex,m.apex+0.85)
+    let after=(t-story_clock(m.apex)).max(0.0)
+    let beats=q.cycles+curve([0.0f64,1.6,3.6,7.6,21.6,51.6],[0.0f64,3.0,4.6,8.6,15.6,31.6],after)
+    let beat=6.2831853*beats
+    let spasm=curve([0.0f64,1.6,3.6,8.6],[1.28f64,0.82,0.52,0.0],after)
+    let sway=mix(q.effort,spasm,ramp(after,0.0,0.4))*size
+    // Let the tail lag each turn. In flight the whole fish pitches over
+    // together, free to flex without steering the centre of mass.
     let reach:[f64;13]=[0.0,0.21,0.27,0.33,0.39,0.45,0.51,0.60,0.69,0.78,0.86,0.92,1.0]
     let line:[P3;13]=[P3 {};13]
-    let now=t.min(19.5)
-    let head=swim(now)
-    line[0]=head
-    let run=0.0
-    let past=head
-    let i:u64=1
-    for j in 1..600 {
-        let q=swim(now-j.to_f64()*0.025)
-        let step=q.sub(past).norm()
-        while i<13 && run+step>=reach[i]*size && step>0.0000001 {
-            line[i]=past.lerp(q,(reach[i]*size-run)/step)
-            i+=1
-        }
-        run=run+step
-        past=q
-        if i==13 { break }
+    line[0]=p3(POOL_X,POOL_Y,1.51)
+    for k in 1..13 {
+        let u=(reach[k-1]+reach[k])*0.5
+        let at=sec+(0.39-u)*mix(0.055,0.26,q.wet)
+        let dir=m.sample(at-0.07).vel.add(m.sample(at).vel.mul(2.0)).add(m.sample(at+0.07).vel)
+        let tail=dir.unit().mul(-1.0).lerp(p3(0.0,0.0,-1.0),ramp(sec,6.72,7.01)).unit()
+        line[k]=line[k-1].add(tail.mul((reach[k]-reach[k-1])*size))
     }
-    let beat=6.2831853*curve(BT_T,BT_N,t)
-    let sway=curve(AM_T,AM_V,t)*size
-    // Subcarangiform stroke. The snout countersteers gently while the
-    // wave grows along the peduncle. Reduce effort during each glide.
-    let drive=1.0-0.40*bell(t,3.25,0.58)-0.47*bell(t,7.64,0.42)
-        - 0.42*bell(t,9.43,0.36)-0.52*bell(t,12.54,0.47)
     let bent:[P3;13]=[P3 {};13]
     for k in 0..13 {
         let u=reach[k]
@@ -194,10 +163,10 @@ fn perform(t:f64,eye:P3)->Pose {
         let across=up.cross(tail).unit()
         let amplitude=0.008-0.029*u+0.121*u*u
         let wave=s(beat-5.35*u+0.14*s(beat-5.35*u))
-        bent[k]=line[k].add(across.mul(sway*drive*amplitude*wave))
+        bent[k]=line[k].add(across.mul(sway*amplitude*wave))
     }
     let roll=0.34*bell(t,6.0,0.65)-0.42*bell(t,12.2,0.62)
-        +0.095*s(t*1.28)+0.046*s(beat-0.7)*drive*sway
+        +0.095*s(t*1.28)+0.046*s(beat-0.7)*sway
         +1.15*ramp(t,17.0,18.2)*(1.0-ramp(t,19.4,24.6))
     // The upright skeleton, folded at first and hauled straight later.
     let hunch=curve([25.0f64,26.8,28.2,31.0,35.0,36.5,38.4,41.5,43.0],[0.35f64,1.0,1.55,1.25,0.22,0.18,-0.30,-0.18,0.10],t)
@@ -258,7 +227,13 @@ fn perform(t:f64,eye:P3)->Pose {
     }
     p.set(0,joint(0,gb),spine[0],turn[0])
     for k in 1..12 { p.set(k,g_joint[k-1],spine[k-1],turn[k]) }
-    p.focus=spine[3]
+    if held<1.0 {
+        let shift=q.pos.sub(p.body_center()).mul(1.0-held)
+        for k in 0..12 {
+            p.set(k,joint(if k==0 {0}else{k-1},0.0),p.place[k].add(shift),turn[k])
+        }
+    }
+    p.focus=p.place[4]
     p.skull(t,eye,gh,wake,shake)
     for side in [1.0f64,-1.0] {
         p.arm(t,side,ripen(g.arms),gb,shake,beat)
@@ -370,7 +345,6 @@ fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) 
     p.set(first+2,l.seed.lerp(l.end,g),ankle,foot)
 }
 
-const SPLASHES:u64=6
 // The longest flight is the breach. Its fastest drop leaves at 4.5 m/s,
 // with up to 0.1 s of emission delay, plus clearance below the surface.
 const SPRAY_LIFE:f64=1.04
@@ -381,14 +355,9 @@ fn runoff(t:f64)->f64 {
 }
 @derive(Copy)
 struct Splash { at:P3=P3 {},age:f64=-1.0,power:f64=0.0 }
-fn splash(t:f64,i:u64)->Splash {
-    if i==0 { return Splash {at:p3(2.88,13.75,1.80),age:t-6.78,power:0.62} }
-    if i==1 { return Splash {at:p3(0.40,8.55,0.05),age:t-12.92,power:0.95} }
-    if i==2 { return Splash {at:p3(POOL_X,POOL_Y,0.02),age:t-LEAP,power:1.25} }
-    if i==3 { return Splash {at:p3(POOL_X,POOL_Y,0.02),age:t-DROP-0.42,power:1.0} }
-    // Into and out of the arc across the middle pool.
-    if i==4 { return Splash {at:p3(2.38,12.60,1.76),age:t-8.82,power:0.60} }
-    Splash {at:p3(1.98,11.42,1.76),age:t-9.76,power:0.85}
+fn Motion.splash(m:Motion,sec:f64,i:u64)->Splash {
+    let hit=m.events[i]
+    Splash {at:hit.at,age:sec-hit.sec,power:hit.power}
 }
 
 // Camera. It drops from the photograph's viewpoint to the water, keeps pace
@@ -399,14 +368,14 @@ fn View.eye(v:View)->P3 {
     let cp=c(v.pitch)
     v.at.sub(p3(s(v.yaw)*cp,c(v.yaw)*cp,-s(v.pitch)).mul(v.dist))
 }
-fn chase(t:f64)->View {
+fn Motion.chase(m:Motion,sec:f64)->View {
+    let t=story_clock(sec)
     let sum=P3 {}
-    // A tapered time window keeps the camera behind the snout without
-    // copying every tail correction or snapping as it crosses a lip.
+    // Smooth the follow shot across the lips and the jump.
     if t<15.6 {
         for i in 0..17 {
             let u=i.to_f64()-8.0
-            sum=sum.add(swim(t-0.39+0.14*u).mul(9.0-u.abs()))
+            sum=sum.add(m.sample(sec+0.057*u).pos.mul(9.0-u.abs()))
         }
     }
     let near=sum.mul(1.0/81.0)
@@ -421,10 +390,14 @@ fn View.toward(a:View,b:View,t:f64)->View {
     View {at:a.at.lerp(b.at,t),yaw:mix(a.yaw,b.yaw,t),pitch:mix(a.pitch,b.pitch,t),dist:mix(a.dist,b.dist,t)}
 }
 // Where the water is broken, and how violently.
-fn wake_at(t:f64,p:Pose)->(P3,f64) {
-    let under=ramp(t,13.3,14.4)*(1.0-ramp(t,16.2,17.1))
+fn Motion.wake_at(m:Motion,sec:f64,p:Pose)->(P3,f64) {
+    let t=story_clock(sec)
+    if t<20.0 {
+        let q=m.sample(sec)
+        let near=1.0-ramp((q.pos.z-waterline(q.pos)).abs(),0.12,0.6)
+        let contact=4.0*q.wet*(1.0-q.wet)
+        return (p.focus,near*contact.sqrt()*q.effort)
+    }
     let calm=1.0-0.42*ramp(t,30.0,36.0)
-    let at=if t<20.0 {swim(t-0.22)}else{p.place[5]}
-    let airborne=bell(t,6.2,0.35)+bell(t,9.35,0.32)+bell(t,12.3,0.4)
-    (at,(0.62+0.5*bell(t,17.2,0.5)+0.6*bell(t,DROP+0.6,0.5))*calm*(1.0-0.8*under)*(1.0-airborne).max(0.0))
+    (p.place[5],(0.62+0.6*bell(t,DROP+0.6,0.5))*calm*ramp(t,DROP+0.38,DROP+0.65))
 }
