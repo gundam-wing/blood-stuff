@@ -47,7 +47,14 @@ fn Mesh.link(mut m:Mesh,b:u32,k:u32,n:u32) {
 }
 
 @derive(Copy)
-struct Frame { u:f64=0.0,v:f64=0.0,w:f64=0.0,base:u32=0,n:u32=0 }
+struct Frame {
+    u:f64=0.0,v:f64=0.0,w:f64=0.0,base:u32=0,n:u32=0
+    along:f64=0.0, girth:f64=0.0
+}
+// Two exact f32 integers share the existing material and tint slots.
+// The fractional tag has three 5-bit normal components and a 6-bit angle.
+// The tint slot holds 6 bits of tone, 5 of radius and 13 of path length.
+fn bark_component(v:f64)->f64 { (16.0+15.5*v).floor() }
 fn Mesh.segment(mut m:Mesh,mut frame:Frame,x:f64,y:f64,z:f64,r:f64,shade:f64,xx:f64,yy:f64,zz:f64,rad:f64) {
     let dx=xx-x
     let dy=yy-y
@@ -59,7 +66,8 @@ fn Mesh.segment(mut m:Mesh,mut frame:Frame,x:f64,y:f64,z:f64,r:f64,shade:f64,xx:
     let az=dz/len
     let first=frame.n==0
     if first {
-        frame.n=if r>0.066 {10} else if r>0.016 {6} else {3}
+        frame.n=if r>0.18 {24} else if r>0.066 {12} else if r>0.016 {7} else {3}
+        frame.girth=(r*64.0+0.5).floor().max(1.0).min(31.0)
         if az.abs()<0.94 {frame.w=1.0} else {frame.u=1.0}
     }
     let dot=frame.u*ax+frame.v*ay+frame.w*az
@@ -78,14 +86,24 @@ fn Mesh.segment(mut m:Mesh,mut frame:Frame,x:f64,y:f64,z:f64,r:f64,shade:f64,xx:
         if j==0 && !first { continue }
         let start=m.nv
         let radius=if j==0 {r} else {rad}
+        if j==1 {frame.along+=len}
+        let code=((63.0*shade+0.5).floor()*32.0+frame.girth)*8192.0+(frame.along*256.0).floor().min(8191.0)
         for i in 0u32..frame.n {
-            let a=i.to_f64()*6.28318530718/frame.n.to_f64()
-            let p=c(a)*radius
-            let q=s(a)*radius
-            m.vertex((if j==0 {x} else {xx})+p*u+q*sx,(if j==0 {y} else {yy})+p*v+q*sy,(if j==0 {z} else {zz})+p*w+q*sz,3.0,shade)
+            let turn=i.to_f64()/frame.n.to_f64()
+            let a=turn*6.28318530718
+            let p=c(a)
+            let q=s(a)
+            let nx=p*u+q*sx
+            let ny=p*v+q*sy
+            let nz=p*w+q*sz
+            let ridges=if frame.n>=12 {0.055*s(5.0*a+shade*27.0+frame.along*0.41)+0.033*c(3.0*a+frame.along*0.78)} else {0.0}
+            let size=radius*(1.0+ridges)
+            let normal=(bark_component(nx)*32.0+bark_component(ny))*32.0+bark_component(nz)
+            let tag=3.0+(normal*64.0+(turn*64.0+0.5).floor())/2097152.0
+            m.vertex((if j==0 {x} else {xx})+size*nx,(if j==0 {y} else {yy})+size*ny,(if j==0 {z} else {zz})+size*nz,tag,code)
         }
         if j==1 { m.link(frame.base,start,frame.n) }
-        frame=Frame {u,v,w,base:start,n:frame.n}
+        frame=Frame {u,v,w,base:start,..frame}
     }
 }
 

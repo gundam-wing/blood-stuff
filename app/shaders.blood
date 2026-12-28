@@ -9,6 +9,7 @@ uniform vec2 scale;
 uniform float time;
 out vec3 world;
 out vec3 flow;
+out vec3 barkNormal;
 uniform sampler2D field;
 out float tint;
 out vec2 leafUV;
@@ -32,6 +33,18 @@ void main(){
  // Approximate travel time along the channel. Compress distances over the
  // steep lips to accelerate the surface, then spread them in the pools.
  flow=vec3(0.);
+ barkNormal=vec3(0.);
+ if(type==3){
+  // See Mesh.segment. Interpolate the unit circle across the closing
+  // facet so the longitudinal wood grain has no wrap seam.
+  int bits=int(fract(attr.x)*2097152.);
+  int code=int(attr.y);
+  barkNormal=vec3((bits>>16)&31,(bits>>11)&31,(bits>>6)&31)/15.5-1.;
+  float angle=float(bits&63)*.09817477;
+  float radius=float((code>>13)&31)/64.;
+  flow=vec3(radius*vec2(cos(angle),sin(angle)),float(code&8191)/256.);
+  tint=float(code>>18)/63.;
+ }
  if(type==7){
   float azimuth=13.*fract(attr.x);
   flow=vec3(cos(azimuth),sin(azimuth),-.11);
@@ -72,6 +85,7 @@ precision highp float;
 precision highp sampler2DShadow;
 in vec3 world;
 in vec3 flow;
+in vec3 barkNormal;
 uniform mat4 view;
 uniform sampler2D bank;
 in float tint;
@@ -257,15 +271,49 @@ void main(){
   rgb=mix(rgb,tuft*light,moss*.91);
   rgb+=vec3(.245,.25,.215)*smoothstep(.35,.55,grit+stain*.37)*(.33+.67*up);
  }else if(type==3){
-  vec2 q=side*vec2(3.,.5);
-  q.x+=.012*n(q*.67)+.031*n(side*.35);
-  float bark=n(q)+.6*n(q*3.5)+.37*n(q*8.);
-  float grooves=smoothstep(.17,.46,n(q*1.75)+n(q*5.)*.4);
-  rgb=mix(vec3(.227,.183,.156),vec3(.545,.488,.439),tint);
-  rgb+=.23*bark+.175*n(side*9.)-.129*grooves;
-  float lichen=smoothstep(.29,.54,n(side*1.15)+.58*n(side*6.)+.24*n(side*24.));
-  rgb=mix(rgb,vec3(.64,.66,.487)+n(side*13.)*.25,lichen);
-  rgb*=.76+.33*key+.13*N.z;
+  // Blend two tangential projections on the branch cylinder. The
+  // centreline distance follows bends, even on nearly horizontal limbs.
+  vec3 radial=normalize(barkNormal);
+  vec3 normal=normalize(mix(N,radial,.84));
+  float age=smoothstep(.022,.175,length(flow.xy));
+  float h=flow.z+37.*tint;
+  float weight=smoothstep(.32,.80,abs(flow.y)/max(.001,length(flow.xy)));
+  vec2 a=vec2(flow.x,h),b=vec2(flow.y,h+4.);
+  float mottle=mix(n(b*.73),n(a*.73),weight);
+  float chip=mix(n(b*5.6),n(a*5.6),weight);
+  float grain=mix(n(b*15.7),n(a*15.7),weight);
+  // A healed branch scar diverts the fibres around an oval eye.
+  float phase=floor(h*.72);
+  float bearing=phase*2.4+13.*tint;
+  vec2 axis=vec2(cos(bearing),sin(bearing));
+  vec2 oval=vec2(dot(flow.xy,vec2(axis.y,-axis.x)),(fract(h*.72)-.5)*.78);
+  float ring=length(oval)+.005*chip;
+  float knot=age*smoothstep(.03,.086,dot(flow.xy,axis))*(1.-smoothstep(.05,.122,ring));
+  vec2 warp=vec2(.025*mottle+.007*chip+.002*grain,.013*chip);
+  warp.x-=knot*oval.x*.89;
+  a+=warp; b+=warp;
+  vec2 broad=vec2(2.8,.41);
+  vec2 fine=vec2(9.7,1.9);
+  float flutes=mix(n(b*broad),n(a*broad),weight);
+  float fibre=mix(n(b*fine),n(a*fine),weight);
+  float plate=flutes+.49*fibre+.19*chip;
+  float split=1.-smoothstep(.015,.095,abs(plate+.11));
+  float fissure=split*smoothstep(-.27,.09,fibre+chip*.41);
+  float scars=smoothstep(.28,.47,mix(n(b*vec2(4.,22.)),n(a*vec2(4.,22.)),weight)+.23*grain);
+  // Young smooth hazel and weathered grey-brown bark on large stems.
+  vec3 wood=mix(vec3(.235,.205,.185),vec3(.624,.575,.51),tint);
+  wood+=.087*mottle+.12*chip+.14*grain;
+  wood+=mix(.10*flutes-.175*scars,.225*plate+.14*fibre-.19*fissure,age);
+  wood+=knot*(.072*cos(275.*ring)-.17*(1.-smoothstep(.017,.031,ring)));
+  float crust=mix(n(b*1.68),n(a*1.68),weight)+.6*chip+.47*grain+.18*mottle;
+  float lichen=smoothstep(.26,.4,crust+.085*age);
+  vec3 flakes=mix(vec3(.395,.433,.269),vec3(.762,.762,.676),smoothstep(-.29,.26,mottle+grain));
+  wood=mix(wood,flakes+.21*grain,lichen*(.48+.44*age));
+  float moss=smoothstep(.21,.45,-mottle+.36*chip+.32*grain-.16*radial.x)*age;
+  wood=mix(wood,vec3(.295,.317,.176)+grain*.34+.12*fibre,moss*.76);
+  float relief=age*(plate-.61*fissure)+.32*lichen+.18*grain;
+  float ridge=clamp(dFdx(relief)-.45*dFdy(relief),-.5,.5);
+  rgb=wood*(.74+.47*max(dot(normal,L),0.)+.13*normal.z)+ridge*.145;
  }else if(type==5){
   rgb=mix(vec3(.21,.267,.093),vec3(.611,.63,.263),tint)*(.98+key*.21);
   if(leafUV.x>0.){
@@ -929,6 +977,7 @@ uniform vec2 scale;
 uniform float time;
 out vec3 world;
 out vec3 flow;
+out vec3 barkNormal;
 uniform sampler2D field;
 out float tint;
 out vec2 leafUV;
@@ -952,6 +1001,18 @@ void main(){
  // Approximate travel time along the channel. Compress distances over the
  // steep lips to accelerate the surface, then spread them in the pools.
  flow=vec3(0.);
+ barkNormal=vec3(0.);
+ if(type==3){
+  // See Mesh.segment. Interpolate the unit circle across the closing
+  // facet so the longitudinal wood grain has no wrap seam.
+  int bits=int(fract(attr.x)*2097152.);
+  int code=int(attr.y);
+  barkNormal=vec3((bits>>16)&31,(bits>>11)&31,(bits>>6)&31)/15.5-1.;
+  float angle=float(bits&63)*.09817477;
+  float radius=float((code>>13)&31)/64.;
+  flow=vec3(radius*vec2(cos(angle),sin(angle)),float(code&8191)/256.);
+  tint=float(code>>18)/63.;
+ }
  if(type==7){
   float azimuth=13.*fract(attr.x);
   flow=vec3(cos(azimuth),sin(azimuth),-.11);

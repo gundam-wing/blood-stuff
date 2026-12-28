@@ -49,6 +49,12 @@ A brown trout enters upstream, leaps once in the middle pool, runs both falls an
 
 The camera moves for most of the sequence, so the forest is redrawn on those frames. The moving swim shot uses a limit of 825,000 pixels, increasing to 1.5 million during the dive for the close shots. The camera widens on narrow screens while the arms unfold.
 
+### Woodland
+
+app/woodland.blood plants trees on both banks. Each trunk samples the bank edge across the width of its flared base. Beside the upper falls, where the river can overtop the soil, the roots also clear the water mesh. The fork in front of the pool grows from the east bank below the opening camera. The far stand starts beyond the end of the stream on the ridge in app/main.blood.
+
+app/mesh.blood carries a local frame along each limb. For wood, the two material floats also store the outward normal, ring angle, initial radius and distance along the branch. shaders/scene.vert unpacks them and shaders/scene.frag uses them to wrap grain around each limb. Bark develops deeper fissures and more lichen on larger trunks. This uses the same 20 bytes per vertex as the other scenery.
+
 ### Frozen ledges and current
 
 Tap the snowflake to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view.

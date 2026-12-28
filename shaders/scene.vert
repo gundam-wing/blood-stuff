@@ -8,6 +8,7 @@ uniform vec2 scale;
 uniform float time;
 out vec3 world;
 out vec3 flow;
+out vec3 barkNormal;
 uniform sampler2D field;
 out float tint;
 out vec2 leafUV;
@@ -31,6 +32,18 @@ void main(){
  // Approximate travel time along the channel. Compress distances over the
  // steep lips to accelerate the surface, then spread them in the pools.
  flow=vec3(0.);
+ barkNormal=vec3(0.);
+ if(type==3){
+  // See Mesh.segment. Interpolate the unit circle across the closing
+  // facet so the longitudinal wood grain has no wrap seam.
+  int bits=int(fract(attr.x)*2097152.);
+  int code=int(attr.y);
+  barkNormal=vec3((bits>>16)&31,(bits>>11)&31,(bits>>6)&31)/15.5-1.;
+  float angle=float(bits&63)*.09817477;
+  float radius=float((code>>13)&31)/64.;
+  flow=vec3(radius*vec2(cos(angle),sin(angle)),float(code&8191)/256.);
+  tint=float(code>>18)/63.;
+ }
  if(type==7){
   float azimuth=13.*fract(attr.x);
   flow=vec3(cos(azimuth),sin(azimuth),-.11);
