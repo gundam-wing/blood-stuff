@@ -15,7 +15,7 @@ main{
   padding:max(var(--inset),env(safe-area-inset-top)) max(var(--inset),env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(var(--inset),env(safe-area-inset-left))
 }
 header{
-  position:relative;font-size:clamp(132px,min(38vw,23vh),228px);width:1em;
+  position:relative;font-size:clamp(99px,min(28.5vw,17.25vh),171px);width:1em;
   color:#fffdf3;filter:drop-shadow(0 1px 3px #0009)
 }
 h1{margin:0;font:inherit}
@@ -27,9 +27,7 @@ small{
   font:900 .05em/.95 Arial,sans-serif;text-transform:uppercase;letter-spacing:.006em
 }
 small span+span{font-size:1.68em;letter-spacing:.055em;margin-right:-.055em}
-main[aria-busy=true]{background:#090909}
-main[aria-busy=true] header{position:absolute;inset:0;margin:auto;height:fit-content;font-size:min(79vw,106vh,660px);color:#f83b23}
-main[aria-busy=true] footer{margin-top:auto}
+main[aria-busy=true] header{visibility:hidden}
 footer,nav,button{display:flex;align-items:center}
 footer{flex-direction:column;gap:15px}
 nav{border:1px solid #fff4;background:#182020c9;border-radius:40px;padding:4px;backdrop-filter:blur(14px);pointer-events:auto}
@@ -40,7 +38,7 @@ button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7
 #hint{font-size:13px;text-shadow:0 1px 4px #000;background:#121a1aa1;border-radius:20px;padding:7px 14px;text-align:center}
 [hidden],#unsupported,#scene[data-bw-gpu=none]+main footer{display:none!important}
 #scene[data-bw-gpu=none]+main #unsupported{display:block!important;max-width:32ch;line-height:1.5;text-align:center;margin:auto}
-@media(max-height:440px){main{--inset:12px;padding-bottom:10px}header{font-size:110px}footer{gap:6px}}
+@media(max-height:440px){main{--inset:12px;padding-bottom:10px}header{font-size:82.5px}footer{gap:6px}}
 </style></head><body>
 <div data-bw-island="winter" data-bw-mode="mount" data-bw-on="load" data-bw-src="winter.wasm?rev=15"></div>
 <script type="module" src="blood-gpu.min.js"></script>
