@@ -16,6 +16,7 @@ uniform vec2 scale,slant;
 uniform float time,size;
 out vec3 world,normal,axis,skin,selfCoord,sunCoord;
 out float change,aux;
+flat out float arm;
 out vec3 rest;
 flat out int kind;
 vec3 turn(vec4 q,vec3 p){vec3 t=2.*cross(q.xyz,p);return p+q.w*t+cross(q.xyz,t);}
@@ -25,6 +26,7 @@ void main(){
  skin=tex;
  rest=huskAt;
  int a=int(rig.x+.5),b=int(rig.y+.5);
+ arm=float(b>=15 && b<41);
  // Match the pose solver's joint origins. The jaw, eyes, webbing
  // and digits must move at the exact rate of their supporting bones.
  float body=mix(grown.w,grown.x,smoothstep(.145,.21,fishAt.x));

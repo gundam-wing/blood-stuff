@@ -19,17 +19,19 @@ void main(){
   float t=max(0.,burst.w-.10*seed.y);
   vec2 way=vec2(cos(a),sin(a));
   float out1=power*(.12+.95*seed.y*seed.y),up=power*(.9+2.7*seed.z*(1.-.55*seed.y));
-  v=vec3(way*out1,up-7.4*t);
-  p=burst.xyz+vec3(way*(.07+.13*k+out1*t),up*t-3.7*t*t);
+  v=vec3(way*out1,up-9.81*t);
+  p=burst.xyz+vec3(way*(.07+.13*k+out1*t),up*t-4.905*t*t);
   r=(.0016+.0068*k*k*k)*sqrt(power)*smoothstep(0.,.02,t);
+  // Late drops shrink into the pool instead of crossing the silhouette.
+  r*=1.-smoothstep(.50,.96,t);
   if(p.z<burst.z-.02)r=0.;
  }else{
-  // Water keeps running off the body after it stands.
-  float rate=.55+.35*k,t=fract(time*rate+seed.y*7.);
+  // Brief runoff on each exit from the pool.
+  float rate=.81+.38*k,t=fract(time*rate+seed.y*7.)/rate;
   p=burst.xyz+vec3((seed.x-.5)*.46,(k-.5)*.26,(seed.z-.62)*1.05);
-  p.z-=2.6*t*t;
-  v=vec3(0.,0.,-5.2*t-.2);
-  r=(.0012+.0016*seed.y)*step(seed.z,burst.w)*smoothstep(0.,.08,t);
+  p.z-=4.905*t*t+.2*t;
+  v=vec3(0.,0.,-9.81*t-.2);
+  r=(.0012+.0016*seed.y)*smoothstep(0.,.10,burst.w-seed.z)*smoothstep(0.,.08,t);
   if(p.z<0.)r=0.;
  }
  vec3 along=normalize(v+vec3(0.,0.,1e-4)),side=normalize(cross(along,eye-p));

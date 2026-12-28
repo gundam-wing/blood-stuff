@@ -176,6 +176,7 @@ fn Renderer.cast(r:Renderer,mut g:web.GpuBuf,p:Pose,l:Lensing,time:f64) {
     g.depth_test(true,true)
     g.clear_color(0.0,0.0,0.0,0.0)
     g.use_program(4)
+    g.uniform_1f("heart",p.beat_phase.to_f32())
     g.bind_texture(0,1,"field")
     g.bind_texture(1,3,"shade")
     g.bind_texture(2,10,"self")
@@ -191,12 +192,12 @@ fn spray(mut g:web.GpuBuf,p:Pose,l:Lensing,t:f64,time:f64) {
     g.uniform_1f("dread",p.grown.dread.to_f32())
     for i in 0..SPLASHES {
         let q=splash(t,i)
-        if q.age<=0.0 || q.age>2.4 { continue }
+        if q.age<=0.0 || q.age>SPRAY_LIFE { continue }
         g.uniform_4f("burst",q.at.x.to_f32(),q.at.y.to_f32(),q.at.z.to_f32(),q.age.to_f32())
         g.uniform_1f("power",q.power.to_f32())
         g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
     }
-    let wet=ramp(t,17.3,18.2)*mix(1.0,0.22,ramp(t,27.0,40.0))
+    let wet=runoff(t)
     if wet>0.0 {
         g.uniform_4f("burst",p.focus.x.to_f32(),p.focus.y.to_f32(),p.focus.z.to_f32(),wet.to_f32())
         g.uniform_1f("power",-1.0)

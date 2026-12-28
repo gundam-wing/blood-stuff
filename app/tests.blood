@@ -138,7 +138,7 @@ test "the story starts by itself, replays, and respects reduced motion" {
         let frame="${1000+i*50},0,2,390,844,0"
         let _=notify(mut st,1,1,frame,mut cmds)
     }
-    assert st.story>3.5 && st.story<3.8
+    assert st.story>5.2 && st.story<5.5
     let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
     let _=notify(mut st,1,1,"4000,0,2,390,844,0",mut cmds)
     assert st.story<0.0 && !st.follow
@@ -169,7 +169,7 @@ test "run accelerates without a jump in the camera or the clock" {
     for i in 1..1201 {
         let t=story_clock(i.to_f64()*0.01)
         let rate=(t-prev)*100.0
-        assert rate>0.88 && rate<2.1
+        assert rate>0.88 && rate<3.0
         assert (rate-speed).abs()<0.035
         let next=chase(t).eye()
         assert next.sub(eye).norm()<0.085
@@ -177,8 +177,8 @@ test "run accelerates without a jump in the camera or the clock" {
         prev=t
         speed=rate
     }
-    assert (story_clock(10.6)-LEAP).abs()<0.001
-    assert (story_clock(20.0)-26.5).abs()<0.001
+    assert (story_clock(7.04)-LEAP).abs()<0.001
+    assert (story_clock(20.0)-30.5).abs()<0.001
 }
 
 // Evaluate the uploaded bone translations as the vertex shader does.
@@ -256,4 +256,35 @@ test "pausing and replaying reset neither the river nor the pose unexpectedly" {
     assert st.story==paused && st.time==river
     let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
     assert st.story==0.0 && st.elapsed==0.0 && st.time==river
+}
+
+test "the first jump clears the pool quickly and the breach burst drains before growth" {
+    assert story_clock(3.68)==8.5 && story_clock(4.12)==9.74
+    assert splash(story_clock(3.8),4).age>0.0
+    assert splash(story_clock(4.18),5).age>0.0
+    let spray=splash(LEAP,2)
+    assert spray.age==0.0
+    let flight=SPRAY_LIFE-0.10
+    assert 3.6*spray.power*flight-4.905*flight*flight < -0.02
+    assert splash(LEAP+0.55,2).age>0.54 && runoff(LEAP+0.55)>0.0
+    for i in 0..113 {
+        let t=20.6+i.to_f64()*0.05
+        assert runoff(t)==0.0
+        for j in 0..SPLASHES {
+            let age=splash(t,j).age
+            assert age<0.0 || age>SPRAY_LIFE
+        }
+    }
+    assert splash(DROP+0.6,3).age>0.0 && runoff(DROP+0.6)>0.0
+}
+test "heart phase travels forward continuously through the change and the idle pose" {
+    let last=heartbeat(20.0)
+    for i in 1..3601 {
+        let phase=heartbeat(20.0+i.to_f64()*0.01)
+        let delta=phase-last
+        if delta<0.0 { delta+=1.0 }
+        assert phase>=0.0 && phase<1.0
+        assert delta>0.008 && delta<0.020
+        last=phase
+    }
 }
