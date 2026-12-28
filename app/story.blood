@@ -266,6 +266,17 @@ fn perform(t:f64,eye:P3)->Pose {
     }
     p
 }
+// A short voluntary gape layered on top of the standing, breathing pose.
+// The existing jaw transform also carries the teeth, tongue and saliva.
+const GAPE_DURATION:f64=1.12
+fn Pose.react(mut p:Pose,left:f64) {
+    let t=GAPE_DURATION-left
+    let amount=ramp(t,0.0,0.32)*(1.0-ramp(t,0.50,GAPE_DURATION))
+    if amount<=0.0 {return}
+    let turn=p.turn[JAW].times(spin(p3(0.0,1.0,0.0),-0.89*amount))
+    let pivot=p.place[JAW]
+    p.set(JAW,HINGE_M,pivot,turn)
+}
 fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
     let base=joint(0,ripen(p.grown.body))
     let sip=0.075+0.028*s(t*4.8)+0.11*bell(t,8.9,0.45)+0.08*bell(t,11.9,0.5)

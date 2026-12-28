@@ -49,11 +49,13 @@ A brown trout enters upstream, leaps once in the middle pool, runs both falls an
 
 The camera moves for most of the sequence, so the forest is redrawn on those frames. The moving swim shot uses a limit of 825,000 pixels, increasing to 1.5 million during the dive for the close shots. The camera widens on narrow screens while the arms unfold.
 
+After the final head tilt settles, tap or click the mouth to make the jaw open and close once. This also works when playback is paused at the end. Dragging and pinching still control the camera. The hit test projects the curved line of the teeth through the same camera as the mesh. The response moves only the jaw bone and the geometry bound to it.
+
 ### Teeth and wet skin
 
 The enamel used to sample a single value around each ring of the tooth mesh. Rotating the view exposed horizontal bands. Each of the 36 crowns now has a signed identity, coordinates across its face and a separate height from gum to tip. The tooth shader uses those coordinates for fine lengthwise marks, translucent edges and darker, warmer necks. The cutting surfaces close with triangle fans. Thin strands of saliva share the upper and lower jaw transforms.
 
-The skin shader puts the rivulets and beads in the grown mesh's rest space. Film coverage darkens the underlying pigment and changes the width and intensity of the reflected light. A surface gradient gives the beads relief while two elongated reflections make them visible as the creature moves. These are real-time lighting approximations using the existing noise texture. No extra texture upload or rendering pass is required.
+The shoulders and ribs carry some of the trout’s original dark spots, pale halos and rust flecks under a deeper olive tint. These markings fade toward the sternum. The skin shader puts the rivulets and beads in the grown mesh's rest space. Film coverage darkens the underlying pigment and changes the width and intensity of the reflected light. A surface gradient gives the beads relief while two elongated reflections make them visible as the creature moves. These are real-time lighting approximations using the existing noise texture. No extra texture upload or rendering pass is required.
 
 #### Reading behind the look
 

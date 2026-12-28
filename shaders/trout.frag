@@ -36,7 +36,7 @@ vec2 spots(vec2 q,float cell,float chance,vec2 size){
  }
  return best;
 }
-struct Coat{vec3 color;vec2 bump;float rough,metal,wet,height,glint;};
+struct Coat{vec3 color,marks;vec2 bump;float rough,metal,wet,height,glint;};
 Coat trout(vec3 t,float v,float headed){
  Coat o;
  o.height=0.;o.glint=0.;
@@ -91,6 +91,8 @@ Coat trout(vec3 t,float v,float headed){
  float ring=(1.-smoothstep(1.35,2.0,red.x))*band;
  c=mix(c,paint(.80,.78,.72),ring*.55);
  c=mix(c,paint(.76,.19,.07),(1.-smoothstep(.75,1.08,red.x))*band);
+ // Keep the original spots before the pale trout belly fades them.
+ o.marks=vec3(ink,halo,1.-smoothstep(.69,1.15,red.x));
  o.metal*=1.-max(ink*show,ring);
  // Mucus film.
  o.rough=.34+.10*n(q*21.);
@@ -214,6 +216,17 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c*=1.-.26*bead-.065*streak;
  c*=1.+head*(.19*mottling+.14*pore);
  c=mix(c,paint(.22,.077,.088),head*.33*smoothstep(.18,.44,mottling)*smoothstep(-.1,.5,-v));
+ // Carry the head's deep olive into the shoulders. Preserve a lighter
+ // sternum and let the original trout markings show through at the sides.
+ float shoulder=limb?1.-smoothstep(.12,.52,aux):1.-smoothstep(.48,.84,p.x);
+ float flank=limb?.76:smoothstep(.012,.115,abs(p.y));
+ float reach=(1.-head)*(limb?1.-smoothstep(.61,.80,aux):1.-smoothstep(.83,1.06,p.x));
+ float shadeBody=reach*(.48+.32*shoulder+.20*flank);
+ c=mix(c,c*vec3(.58,.68,.655)+hide*.055,shadeBody);
+ float pattern=reach*(.22+.78*flank)*(.37+.63*shoulder)*(.8+.36*marbling);
+ c*=1.-.48*o.marks.x*pattern;
+ c=mix(c,paint(.63,.634,.522),.094*o.marks.y*pattern);
+ c=mix(c,paint(.47,.184,.09),.35*o.marks.z*pattern);
  o.color=mix(o.color,c,k);
  o.metal=mix(o.metal,.017+.042*mantle,k);
  o.rough=mix(o.rough,clamp(.365-.11*mantle+.085*pore-.09*veins+.10*groove*plates,.21,.57),k);

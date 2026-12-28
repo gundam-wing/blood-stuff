@@ -15,6 +15,7 @@ struct Renderer {
     width:u32=0
     height:u32=0
     body:u32=0
+    mouth:MouthTarget=MouthTarget {}
     seen:View=View {}
     zoom:f64=0.0
 }
@@ -22,7 +23,7 @@ const DROPLETS:u32=2400
 // What to show: the camera, its zoom and where the story has reached. A
 // negative time leaves the stage empty.
 @derive(Copy)
-struct Shot { view:View=View {},zoom:f64=1.0,close:bool=false,story:f64=-1.0,gloom:f64=0.0 }
+struct Shot { view:View=View {},zoom:f64=1.0,close:bool=false,story:f64=-1.0,gloom:f64=0.0,gape_left:f64=0.0 }
 fn Renderer.new() -> Renderer {
     Renderer { vertices:std.bytes.Bytes.new(),indices:std.bytes.Bytes.new() }
 }
@@ -138,6 +139,38 @@ fn lensing(shot:Shot,w:f64,h:f64)->Lensing {
     let view:[f32;16]=[a.to_f32(),-b.to_f32(),0.0,0.0,(b*sp).to_f32(),(a*sp).to_f32(),cp.to_f32(),0.0,(b*cp).to_f32(),(a*cp).to_f32(),-sp.to_f32(),0.0,0.0,0.0,0.0,1.0]
     Lensing {eye:View {dist:v.dist/shot.zoom.sqrt(),..v}.eye(),view,sx:(f*h/w).to_f32(),sy:f.to_f32()}
 }
+// Project the resting bite line through the same lens as the skinned
+// mesh. Store the last rendered target in CSS pixels for pointer events.
+struct MouthTarget { line:[P3;7]=[P3 {};7] }
+fn mouth_target(p:Pose,l:Lensing,w:f64,h:f64)->MouthTarget {
+    let target=MouthTarget {}
+    for i in 0..7 {
+        let u=(i.to_f64()-3.0)/3.0
+        let x=0.055+0.055*u*u
+        let side=if u<0.0 {-1.0f64}else{1.0}
+        let lip=p3(x,side*curve(MX,MW,x)*0.94,-curve(MX,MB,x)-0.010)
+        let q=p.at(0,lip,joint(0,1.0)).sub(l.eye)
+        let depth=l.view[8].to_f64()*q.x+l.view[9].to_f64()*q.y+l.view[10].to_f64()*q.z
+        if depth<=0.10 {return MouthTarget {}}
+        let right=l.view[0].to_f64()*q.x+l.view[1].to_f64()*q.y
+        let up=l.view[4].to_f64()*q.x+l.view[5].to_f64()*q.y+l.view[6].to_f64()*q.z
+        let radius=(0.017*p.size*h*0.5*l.sy.to_f64()/depth).max(21.0)
+        target.line[i]=p3(w*0.5*(1.0+right*l.sx.to_f64()/depth),h*0.5*(1.0-up*l.sy.to_f64()/depth),radius)
+    }
+    target
+}
+fn MouthTarget.hit(target:MouthTarget,x:f64,y:f64)->bool {
+    for i in 0..6 {
+        let a=target.line[i]
+        let b=target.line[i+1]
+        let dx=b.x-a.x
+        let dy=b.y-a.y
+        let t=clamp(((x-a.x)*dx+(y-a.y)*dy)/(dx*dx+dy*dy).max(0.0001))
+        let near=a.lerp(b,t)
+        if (x-near.x)*(x-near.x)+(y-near.y)*(y-near.y)<near.z*near.z {return true}
+    }
+    false
+}
 fn Lensing.send(l:Lensing,mut g:web.GpuBuf) {
     g.uniform_3f("eye",l.eye.x.to_f32(),l.eye.y.to_f32(),l.eye.z.to_f32())
     g.uniform_mat4("view",l.view)
@@ -231,6 +264,10 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     let l=lensing(shot,w,h)
     let on_stage=shot.story>=0.0
     let p=if on_stage {perform(shot.story,l.eye)}else{Pose {}}
+    if shot.story>=FINALE {
+        p.react(shot.gape_left)
+        r.mouth=mouth_target(p,l,ev.vw,ev.vh)
+    }else{r.mouth=MouthTarget {}}
     p.grown.dread=shot.gloom
     // Nothing to draw between the plunge and the leap.
     let visible=on_stage && !(shot.story>14.2 && shot.story<16.5)

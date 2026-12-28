@@ -4,7 +4,7 @@ namespace winter
 struct Camera { yaw:f64=0.0,pitch:f64=0.419,zoom:f64=1.0,close:bool=false,ice:bool=false }
 
 @derive(Copy,Eq)
-enum Msg { Play,Trout,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Wheel }
+enum Msg { Play,Trout,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Cancel,Wheel }
 
 @derive(Copy)
 struct Touch { id:u32=0,x:f64=0.0,y:f64=0.0,down:bool=false }
@@ -18,6 +18,8 @@ struct State {
     cam:Camera=Camera {}
     one:Touch=Touch {}
     two:Touch=Touch {}
+    tap:Touch=Touch {}
+    gape_left:f64=0.0
     ready:bool=false
     dirty:bool=true
     hint:bool=true
@@ -71,6 +73,10 @@ fn init(mut st:State,mut cmds:web.Cmds<Msg>) {
 }
 fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
     let redraw=true
+    if msg==Msg.Trout || msg==Msg.Reset || msg==Msg.Detail || msg==Msg.Ice {
+        st.gape_left=0.0
+        st.tap=Touch {}
+    }
     match msg {
         .Play => st.animated=!st.animated
         .Trout => {
@@ -102,12 +108,24 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
         .Down => {
             let p=web.PointerEvent.parse(ev.value)
             let pt=Touch {id:p.pointer_id,x:p.x,y:p.y,down:true}
+            st.tap=Touch {}
+            if !st.one.down && p.buttons==1 && st.story>=FINALE && st.follow && !st.offstage() && st.gape_left<=0.0 && st.renderer.mouth.hit(p.x,p.y) {
+                st.tap=pt
+            }
             if !st.one.down {st.one=pt}else if !st.two.down {st.two=pt}
             cmds.pointer_capture_sel("#scene",p.pointer_id,true)
             st.hint=false
         }
-        .Up => {
+        .Up | .Cancel => {
             let p=web.PointerEvent.parse(ev.value)
+            if st.tap.down && p.pointer_id==st.tap.id {
+                let release=Touch {x:p.x,y:p.y}
+                if msg==Msg.Up && st.tap.distance(release)<=8.0 {
+                    st.gape_left=GAPE_DURATION
+                    st.wake(mut cmds)
+                }
+                st.tap=Touch {}
+            }
             if p.pointer_id==st.one.id {st.one=st.two;st.two=Touch {}}
             else if p.pointer_id==st.two.id {st.two=Touch {}}
             return false
@@ -116,6 +134,12 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
             let p=web.PointerEvent.parse(ev.value)
             if !st.one.down {return false}
             let pt=Touch {id:p.pointer_id,x:p.x,y:p.y,down:true}
+            // A tap can drift a few pixels on glass. Once the gesture
+            // becomes an orbit, even dragging back to the lips won't bite.
+            if st.tap.down && p.pointer_id==st.tap.id {
+                if st.tap.distance(pt)<=8.0 {return false}
+                st.tap=Touch {}
+            }
             if st.two.down {
                 let last=st.one.distance(st.two)
                 if p.pointer_id==st.one.id {st.one=pt}else if p.pointer_id==st.two.id {st.two=pt}
@@ -150,8 +174,10 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
             let pace=if chasing || gliding {12.0f64}else{30.0}
             if st.renderer.stage<6 {
                 st.renderer.prepare(mut g)
-            }else if st.dirty || ((animate || gliding) && f.now_ms-st.prev>pace) {
+            }else if st.dirty || ((animate || gliding || st.gape_left>0.0) && f.now_ms-st.prev>pace) {
                 let step=((f.now_ms-st.prev)/1000.0).max(0.0).min(0.08)
+                // Explicit mouth taps also work on a paused final pose.
+                st.gape_left=(st.gape_left-step).max(0.0)
                 if animate {
                     st.time+=step
                     if st.story>=0.0 {
@@ -162,7 +188,7 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
                 if st.glide<1.0 {st.glide=(st.glide+step/2.4).min(1.0)}
                 st.gloom+=(night-st.gloom).max(-0.7*step).min(0.7*step)
                 st.prev=f.now_ms
-                let shot=Shot {view:st.view(),zoom:st.cam.zoom,close:st.cam.close,story:st.story,gloom:st.gloom}
+                let shot=Shot {view:st.view(),zoom:st.cam.zoom,close:st.cam.close,story:st.story,gloom:st.gloom,gape_left:st.gape_left}
                 st.renderer.frame(mut g,shot,f,st.dirty,st.time)
                 st.ready=true
                 st.dirty=false
@@ -171,7 +197,7 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
                 let bytes=g.to_vec()
                 cmds.gpu_owned("#scene",move bytes)
             }
-            if !st.ready || animate || gliding {st.wake(mut cmds)}
+            if !st.ready || animate || gliding || st.gape_left>0.0 {st.wake(mut cmds)}
             return ready!=st.ready
         }
         .Resize(_,_) => {st.dirty=true;st.wake(mut cmds)}
@@ -206,8 +232,8 @@ fn draw(st:State,mut v:web.View<Msg>) {
         v.on_pointer_down(.Down)
         v.on_pointer_move(.Drag)
         v.on_pointer_up(.Up)
-        v.on_pointer_cancel(.Up)
-        v.on_lost_pointer_capture(.Up)
+        v.on_pointer_cancel(.Cancel)
+        v.on_lost_pointer_capture(.Cancel)
         v.on_wheel(.Wheel)
     }
     v.main_el {v =>
