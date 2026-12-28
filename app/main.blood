@@ -1,0 +1,293 @@
+namespace winter
+
+fn rnd(mut seed: i64) -> f64 {
+    seed = seed * 48271 % 2147483647
+    seed.to_f64() / 2147483647.0
+}
+fn s(x: f64) -> f64 { x.sin() }
+fn c(x: f64) -> f64 { x.cos() }
+fn clamp(x: f64) -> f64 { if x < 0.0 { 0.0 } else if x > 1.0 { 1.0 } else { x } }
+fn mix(a: f64,b: f64,t: f64) -> f64 { a + (b - a)*t }
+fn smooth(x: f64) -> f64 {
+    let t = clamp(x)
+    t*t*(3.0 - 2.0*t)
+}
+fn center(y: f64) -> f64 {
+    -1.47 + 4.42*smooth((y-4.65)/10.0) - 2.4*smooth((y-16.0)/10.0) + 0.24*s(y*0.81)
+}
+fn radius(y: f64) -> f64 {
+    1.71 + 0.74*(1.0-smooth((y-6.6)/3.7)) + 0.18*s(1.7*y) + 0.55*smooth((y-16.0)/4.0)
+}
+fn edge(y: f64,d: f64) -> f64 {
+    center(y)+d*(radius(y)+0.45*smooth(d)*smooth((y-3.3)/2.8)+0.48*noise(y*1.21,d)+0.21*noise(y*4.32,d))
+}
+fn ground(y: f64,d: f64,w: f64) -> f64 {
+    let x = edge(y,d)+w*d
+    1.97 + 0.046*y - 0.29*d + 0.77*smooth((y-13.0)/5.0) + w*(0.228+0.1*s(y*0.3+d)) + 0.63*noise(x*0.47,y*0.42) + 0.15*noise(x*2.1,y*2.6) + 0.042*noise(x*9.4,y*9.3)
+}
+// Water height, with two convex lips and broad aerated plunge pools.
+fn fall(y: f64) -> f64 {
+    let q = 1.0-clamp(y)
+    1.0-q*q*q
+}
+// A warped transverse coordinate keeps the two cataracts broken into strands.
+fn stream(mut m:Mesh,mut seed:i64) {
+    for j in 0..551 {
+        let y=1.0+j.to_f64()*0.05
+        for i in 0..101 {
+            let u=(i.to_f64()-50.0)/50.0
+            let x=center(y)+u*(radius(y)+1.08)
+            let a=y-9.12+0.24*s(x*2.6)+0.10*noise(3.5*x,y)
+            let b=y-14.28+0.17*s(x*3.8)
+            let drop=fall(a/1.69)*1.7+fall(b/1.35)*0.93
+            let main_flow=smooth((y-1.8)/3.7)*(1.0-smooth((a-0.68)/1.3))
+            let upper_flow=smooth((b+3.05)/2.84)*(1.0-smooth((b-0.42)/1.54))
+            let edge_loss=smooth((u.abs()-0.28)/0.48)
+            let plume=(main_flow+upper_flow)*(1.0-edge_loss)
+            let impact=(1.0-smooth(a.abs()/1.05))+(1.0-smooth(b.abs()/0.82))
+            let rivulets=noise((x-0.56*center(y))*3.25,y*0.86)
+            let foam=clamp(0.17+0.55*plume+0.14*impact+0.215*rivulets-0.14*edge_loss)
+            let ribs=0.082*noise(x*5.7,y*0.78)+0.032*noise(x*13.4,y*2.8)
+            // The central chute clears the sill first. Outside it the ledge
+            // holds the bank-side water back so it cannot pierce the recess.
+            let inset=smooth((0.85-(x-edge(y,-1.0)))/0.82)
+            let sill=smooth((y-8.6)/0.45)*(1.0-smooth((y-10.25)/0.98))
+            let z=drop*(1.0-inset*sill)+0.017*(y-7.0)+ribs*(0.38+plume)+0.046*noise(x*1.8,y*1.64)
+            m.grid(x,y,z,0.0,foam,i,j)
+            // Seed droplets at the two impact zones. Vertices of each drop
+            // carry the same phase, so they stay together during flight.
+            if impact>0.32 && foam>0.54 && rnd(mut seed)<0.48 {
+                let base=m.nv
+                let phase=rnd(mut seed)
+                let width=0.002+0.008*rnd(mut seed)
+                m.vertex(x,y,z,6.0,phase)
+                m.vertex(x+width,y,z+width*2.2,6.0,phase)
+                m.vertex(x-width,y,z+width*0.62,6.0,phase)
+                m.tri(base,base+1,base+2)
+            }
+        }
+    }
+}
+
+// Tapered branch chains with progressively finer lateral shoots.
+fn limb(mut m:Mesh,mut seed: i64,px: f64,py: f64,pz: f64,dx: f64,dy: f64,dz: f64,r: f64,level: i64,tone: f64) {
+    let x = px
+    let y = py
+    let z = pz
+    let count: i64 = if level == 3 { 13 } else { 5 }
+    let step = 1.0/count.to_f64()
+    let len = (dx*dx+dy*dy+dz*dz).sqrt()
+    let az = 6.28*rnd(mut seed)
+    let last = r
+    let frame = Frame {}
+    for i in 1..=count {
+        let k = i.to_f64()*step
+        let skew = len*step*(if level == 3 { 0.14 } else { 0.51 })
+        let ax = x
+        let ay = y
+        let az0 = z
+        x = x+dx*step+skew*(rnd(mut seed)-0.5)
+        y = y+dy*step+skew*(rnd(mut seed)-0.5)
+        z = z+dz*step+skew*(rnd(mut seed)-0.5)
+        let rad = r*(1.0-0.96*k)
+        if last > 0.0028 {
+            m.segment(mut frame,ax,ay,az0,last,tone,x,y,z,rad)
+        }
+        last = rad
+        if level > 0 && (level < 3 || i > 1) && rnd(mut seed) < 0.82 {
+            let a = az+i.to_f64()*2.4
+            let l = len*(0.17+0.19*rnd(mut seed))*(1.0-0.62*k)
+            let f = if level == 3 { 0.04 } else { 0.24 }
+            let roll = rnd(mut seed)
+            limb(mut m,mut seed,x,y,z,dx*f+l*s(a),dy*f+l*c(a),dz*f+l*(1.52*roll-0.22),rad*0.54,level-1,tone)
+        }
+    }
+}
+
+fn bank(mut m:Mesh,mut seed: i64,d: f64) {
+    for j in 0..271 {
+        let y = -1.0+j.to_f64()*0.092+(j.to_f64()*2.0).pow(6.0)*0.0000000000000009
+        for i in 0..81 {
+            let v = if d > 0.0 { i*2 } else { 160-i*2 }
+            let w = v.to_f64()*0.045+v.to_f64().pow(5.0)*0.00000000017
+            let x = edge(y,d)+d*w
+            let z = ground(y,d,w)
+            let shade=m.rand()
+            m.grid(x,y,z,1.0,shade,i,j)
+        }
+    }
+    m.bank_rock(d)
+    m.shards(d)
+    // Keep the original woodland scatter independent of rock tessellation.
+    m.seed=if d<0.0 {234669811}else{1507495873}
+    seed = if d < 0.0 { 548814 } else { 145678 }
+    for j in 0..132 {
+        let y = 3.7+rnd(mut seed)*31.0
+        let w = rnd(mut seed)*13.0
+        let x = edge(y,d)+d*w
+        let z = ground(y,d,w)-0.24
+        let h = 2.8+rnd(mut seed)*14.0
+        let r = h*(0.0017+0.008*rnd(mut seed))
+        let dx = (rnd(mut seed)-0.5)*4.0
+        let dy = (rnd(mut seed)-0.5)*4.0
+        if y > 9.0 || d < 0.0 || w > 2.4 {
+            let roll = rnd(mut seed)
+            limb(mut m,mut seed,x,y,z,dx,dy,h,r,if y < 18.0 && w < 6.0 { 3 } else { 2 },roll)
+        }
+    }
+    for j in 0..32 {
+        let y = 6.4+18.0*rnd(mut seed)
+        let w = 1.52*rnd(mut seed)
+        let x = edge(y,d)+d*w
+        let z = ground(y,d,w)-0.22
+        let h = 1.2+5.3*rnd(mut seed)
+        let dx = 2.4*rnd(mut seed)-1.4
+        let roll = rnd(mut seed)
+        limb(mut m,mut seed,x,y,z,dx,0.72,h,0.006*h,2,roll)
+    }
+    for j in 0..30500 {
+        // A second, denser layer of litter close to the ravine edge.
+        let near = j >= 20500
+        let y = if near { 2.1+7.6*rnd(mut seed) } else { 1.5+17.4*rnd(mut seed) }
+        let w = (if near { 2.6 } else { 5.8 })*rnd(mut seed)
+        let x = edge(y,d)+d*w
+        let z = ground(y,d,w)+0.008+0.022*rnd(mut seed)
+        let a = 6.28*rnd(mut seed)
+        let l = 0.07+0.135*rnd(mut seed)
+        let kind:f64 = if j < 820 { 7.0 } else if j < 858 { 5.0 } else { 4.0 }
+        if kind==5.0 { m.fern(x,y,z) }
+        if kind==7.0 {
+            let frame=Frame {}
+            m.segment(mut frame,x,y,z,0.007,0.4,x+3.0*l*c(a),y+3.0*l*s(a),z+0.035,0.003)
+        }
+        if kind == 4.0 {
+            // Estimate the local ground tangent with x held fixed across rows.
+            let b = 0.055
+            let sx = d*(ground(y,d,w+b)-ground(y,d,w-b))/(2.0*b)
+            let sy = (ground(y+b,d,(x-edge(y+b,d))*d)-ground(y-b,d,(x-edge(y-b,d))*d))/(2.0*b)
+            let drift = noise(x*0.82,y*0.82)
+            let species = clamp(0.50+drift*0.52+(rnd(mut seed)-0.5)*0.97)
+            m.leaf(x,y,z,a,l,sx,sy,species,clamp(rnd(mut seed)*0.86+0.045+drift*0.26))
+        }
+    }
+}
+
+fn scene(mut m:Mesh) {
+    let seed: i64 = 546775
+    // Ridge at the far bend hides the distant water mesh boundary.
+    for i in 0..90 {
+        let y = 24.0+i.to_f64()*0.24
+        for j in 0..81 {
+            let x = (j.to_f64()-40.0)*0.64
+            let z = 1.84+(y-24.0)*0.22+noise(x*0.24,y*0.25)+0.6*s(x*0.44)
+            let shade=m.rand()
+            m.grid(x,y,z,1.0,shade,j,i)
+        }
+    }
+    m.water=m.indices.len().to_u32()/4
+    stream(mut m,mut seed)
+    m.ice()
+    m.end_water=m.indices.len().to_u32()/4
+    bank(mut m,mut seed,-1.0)
+    bank(mut m,mut seed,1.0)
+    limb(mut m,mut seed,4.65,10.2,1.7,-3.9,0.7,14.0,0.27,3,0.18)
+    limb(mut m,mut seed,4.15,9.9,1.8,0.38,0.9,15.0,0.36,3,0.24)
+    limb(mut m,mut seed,3.42,8.81,1.7,-0.37,0.7,9.0,0.085,3,0.76)
+    limb(mut m,mut seed,-0.87,3.3,0.1,-0.62,0.7,7.1,0.054,3,0.64)
+    limb(mut m,mut seed,0.85,4.7,1.7,-1.29,0.25,3.55,0.024,2,0.27)
+    limb(mut m,mut seed,-0.65,3.43,0.0,0.44,0.67,4.46,0.028,3,0.81)
+    limb(mut m,mut seed,1.5,5.27,1.76,-1.19,0.34,2.36,0.016,3,0.36)
+    limb(mut m,mut seed,1.34,5.06,1.89,-1.47,0.45,0.84,0.023,3,0.32)
+    for i in 0..50 {
+        let x = 17.0*rnd(mut seed)-8.5
+        let y = 27.0+10.0*rnd(mut seed)
+        let dx = 3.0*rnd(mut seed)-1.5
+        let roll = rnd(mut seed)
+        limb(mut m,mut seed,x,y,1.6,dx,-0.21,16.5,0.052+0.15*roll,2,0.24)
+    }
+    for i in 0..7 {
+        let y = 3.74+2.62*rnd(mut seed)
+        let w = 0.04+0.56*rnd(mut seed)
+        let x = edge(y,1.0)+w
+        let z = ground(y,1.0,w)
+        m.fern(x,y,z)
+    }
+    limb(mut m,mut seed,1.42,5.93,1.78,-2.05,0.25,2.02,0.019,3,0.44)
+    limb(mut m,mut seed,1.53,5.83,1.68,-1.84,0.13,0.51,0.014,3,0.53)
+    limb(mut m,mut seed,-1.58,4.43,0.19,0.79,0.21,5.39,0.023,3,0.92)
+    for j in 0..34 {
+        let y = 13.2+18.5*rnd(mut seed)
+        let d = if j % 2 == 0 { -1.0 } else { 1.0 }
+        let w = 6.9*rnd(mut seed)
+        let x = edge(y,d)+d*w
+        let z = ground(y,d,w)-0.28
+        let h = 2.9+9.0*rnd(mut seed)
+        let dx = 6.7*rnd(mut seed)-3.35
+        let roll = rnd(mut seed)
+        limb(mut m,mut seed,x,y,z,dx,1.7,h,0.004*h,3,roll)
+    }
+
+}
+test "cascade profile" {
+    assert fall(-1.0) == 0.0
+    assert fall(1.0) == 1.0
+    assert center(15.0) > center(6.0)
+}
+
+test "upstream elevation and separation of the banks" {
+    let prev = 0.0
+    for i in 0..301 {
+        let y = i.to_f64()*0.1
+        assert edge(y,1.0)-edge(y,-1.0) > 2.0
+        assert ground(y,1.0,0.0) > 0.0
+        assert ground(y,-1.0,0.0) > 0.0
+        let h = fall((y-9.12)/1.69)*1.7+fall((y-14.28)/1.35)*0.93
+        assert h >= prev
+        prev = h
+    }
+    assert prev > 2.62 && prev < 2.64
+}
+fn smoother(x: f32) -> f32 { x*x*x*(x*(x*6.0-15.0)+10.0) }
+
+fn noise(x: f64,y: f64) -> f64 {
+    let field = Noise { seed: 3181 }
+    field.perlin2(x.to_f32(),y.to_f32()).value.to_f64()
+}
+
+
+pub fn zoom(span: f64, focal: f64) -> f64 {
+    let .Some(lens) = Lens.from_focal(span,focal,36.0) else { return 0.0 }
+    lens.zoom_px
+}
+
+// Four octaves with wrapped boundaries for the fragment shader.
+
+pub fn texture(mut out: [f32]) {
+    for j in 0..256 {
+        for i in 0..256 {
+            let x = i.to_f64()/256.0
+            let y = j.to_f64()/256.0
+            let f = 8.0
+            let v = 0.0
+            for k in 0..4 {
+                let a = x*f
+                let b = y*f
+                let lo = mix(noise(a,b),noise(a-f,b),smooth(x))
+                let hi = mix(noise(a,b-f),noise(a-f,b-f),smooth(x))
+                v = v+mix(lo,hi,smooth(y))*8.0/f
+                f = f*2.0
+            }
+            out[j*256+i] = clamp(0.5+0.79*v).to_f32()
+        }
+    }
+}
+
+test "full indexed scene" {
+    let m=Mesh.new()
+    scene(mut m)
+    assert m.nv>700000
+    assert m.vertices.len()==20*m.nv.to_u64()
+    assert m.indices.len()%12==0
+    assert m.water<m.end_water
+    assert m.end_water.to_u64()*4<m.indices.len()
+}

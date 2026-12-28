@@ -1,0 +1,34 @@
+# Local Blood compiler state and native build outputs
+.blood/
+.b2-link-*/
+.cache/
+/target/
+/build/
+*.o
+*.obj
+*.pdb
+*.dll
+*.lib
+*.exe
+*.exp
+*.wasm
+# Keep the tested browser build available from a fresh checkout.
+!/site/winter.wasm
+
+# Local tooling, editor files and credentials
+node_modules/
+.env
+.env.*
+!.env.example
+.DS_Store
+Thumbs.db
+*.swp
+*~
+*.log
+
+# Local exports and offline rendering intermediates
+*.zip
+*.blend
+*.blend[0-9]*
+*.exr
+*.pfm

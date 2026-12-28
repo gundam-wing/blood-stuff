@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="icon" href="data:,">
+<title>Winter Ravine · Bloodshot</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#161b1b;color:#fff;font:14px system-ui,sans-serif;overflow:hidden;user-select:none;-webkit-user-select:none}
+canvas,img,main{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
+canvas{cursor:grab}canvas:active{cursor:grabbing}
+img{object-fit:contain;background:#101413;pointer-events:none}
+main{background:linear-gradient(#08111499,transparent 22%,transparent 78%,#080f1499);pointer-events:none;display:flex;flex-direction:column;justify-content:space-between;padding:max(23px,env(safe-area-inset-top)) 22px max(24px,env(safe-area-inset-bottom))}
+header,footer,nav,button{display:flex;align-items:center}header{justify-content:space-between;gap:10px}
+footer{flex-direction:column;gap:15px}h1{font:normal clamp(23px,5vw,36px) Georgia,serif;letter-spacing:-.8px;margin:0 0 4px;text-shadow:0 1px 6px #14201d8c}
+small{font:bold 9px system-ui;letter-spacing:2px;text-transform:uppercase;color:#f1f1df}
+nav{border:1px solid #fff4;background:#182020c9;border-radius:40px;padding:4px;backdrop-filter:blur(14px);pointer-events:auto}
+button{background:none;color:inherit;border:none;font:bold 13px system-ui;cursor:pointer;border-radius:60px;height:44px;min-width:45px;justify-content:center;touch-action:manipulation}
+header button{padding:0 14px;height:37px}button[aria-pressed=true]{background:#f2efdf;color:#202720}button:hover{box-shadow:inset 0 0 0 1px #fff7}button:disabled{opacity:.45}
+svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+#hint{font-size:13px;text-shadow:0 1px 4px #000;background:#121a1aa1;border-radius:20px;padding:7px 14px;text-align:center}
+[hidden]{display:none!important}
+@media(max-width:440px){main{padding-left:14px;padding-right:14px}header button{padding:0 11px}}
+#scene[data-bw-gpu=none]+img[hidden]{display:block!important} body:has(#scene[data-bw-gpu=none]) #tools{display:none}
+#play path{stroke-width:3} body{background:#161b1b url(winter.webp) center / contain no-repeat}
+@media(max-width:340px){#tools button{min-width:40px}}</style></head><body>
+<div data-bw-island="winter" data-bw-mode="mount" data-bw-on="load" data-bw-src="winter.wasm?rev=7"></div>
+<script type="module" src="blood-gpu.min.js"></script>
+<script type="module" src="blood-dom.min.js"></script>
+</body></html>

@@ -1,1 +1,50 @@
 # blood-stuff
+
+## Winter Ravine · Blood + blood-web
+
+The ready-to-serve page is in `site/`. No build is needed to view it. Run the following and open http://localhost:3000 in a browser with WebAssembly and WebGL 2.
+
+    python3 -m http.server 3000 --directory site
+
+To rebuild, install Blood 0.0.25, Clang 19, and wasm-ld 19 on PATH, or set BLOOD_CC and BLOOD_WASM_LD to the compiler and linker. From the root run
+
+    ./build.sh
+    blood test
+
+The shell script embeds the GLSL in app/shaders.blood. Edit the files in shaders/ to change shading. The ordinary build uses the included framework runtimes directly and needs no Node installation.
+
+### Runtime boundary
+
+    Browser input ── blood-dom ──► bw_event / bw_notify
+                                           │
+                               winter.wasm (Blood)
+                              state, view, mesh, camera
+                              atlas, light and draw passes
+                                           │
+    Browser DOM ◄── blood-dom ◄── binary BWOP messages
+    WebGL 2 GPU ◄── blood-gpu ◄── nested BWGL batches
+
+One zero-import WASM instance owns the app. A generic host in app/host.blood opens the Blood island and exports mount, event, notify, flush and close. The JavaScript runtime calls these exports and reads command batches from linear memory. No scene objects or camera calculations are implemented in JavaScript.
+
+- app/main.blood generates the gorge and vegetation. app/mesh.blood writes XYZ, material tag and tint as five float32 values per vertex and uint32 triangle indices. app/foliage.blood rasterizes 16 leaf variants and creates a wrapped noise field.
+- app/ui.blood owns the DOM view, two-finger tracking, camera, motion preference and animation scheduling. The leaf button focuses on the east bank. Still shows the earlier offline render.
+- app/render.blood uploads buffers in 2 MiB chunks and records shadow, forest, water and post-processing passes. The cached forest color and depth are reused between camera changes. The water is procedurally animated. Geometry generation runs in WASM on the browser main thread during startup.
+- HTML provides the static shell and CSS. GLSL runs on the GPU. The only scripts loaded are the two browser adapters.
+
+### Framework provenance
+
+[anomalyco/blood-web](https://github.com/anomalyco/blood-web/tree/0cad9e775519704e4b986a0b8c9a15ffa6078bd4) supplies vendor/web, the DOM adapter and the GPU adapter. See site/Blood-web-LICENSE.txt. The upstream DOM runtime is unchanged. gpu.patch records the full GPU changes against that revision. Opcodes 33–38 add buffer allocation, indexed draws, depth framebuffers, depth state, framebuffer blits and mipmaps. Both sides of the patch are already included. To rebuild the minified GPU adapter after editing vendor/blood-gpu.js, use Terser 5.44.1
+
+    terser vendor/blood-gpu.js --module -c -m -o site/blood-gpu.min.js
+
+[anomalyco/bloodshot](https://github.com/anomalyco/bloodshot/tree/f70174728f64da716c5bd2f9d7a85bed1019e6f7) supplies the Perlin noise implementation and the lens section of src/core/space/camera.blood. They are namespaced locally as winter. See site/Bloodshot-LICENSE.txt. The desktop renderer is not embedded.
+
+### Frozen ledges and current
+
+Tap the snowflake in Live 3D to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view. Still preserves the earlier offline render for comparison.
+
+The old cliff used repeated nine-sided solids and left little room for an undercut. In app/shale.blood each bank now follows 21 beds sampled along the gorge. Shared cross sections locate the fractured rim, thin detached sheets and six clusters of drip ice. The shader uses each icicle's radial direction and height to approximate transmission, highlights and fluting against the cached bank color.
+
+The water mesh in app/main.blood defines the two lips, splash zones and bank setbacks. shaders/scene.vert varies the speed along the channel and displaces the surface. shaders/scene.frag combines ripples, moving foam, reflections and fine aerated spray. These are real-time approximations. The ice and water share a foreground pass and the rock and forest layers are cached until the camera changes.
+
+The Blood tests check bed ordering, the clearance under the main icicles, the camera toggle and the animated command buffer, along with the rest of the application and framework tests.

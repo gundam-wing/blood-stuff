@@ -1,0 +1,188 @@
+#version 300 es
+precision highp float;
+precision highp sampler2DShadow;
+in vec3 world;
+in vec3 flow;
+uniform mat4 view;
+uniform sampler2D bank;
+in float tint;
+in vec2 leafUV;
+in vec3 sunCoord;
+flat in int type;
+uniform sampler2D field,leaves;
+uniform sampler2DShadow shade;
+uniform vec3 eye;
+uniform float time;
+out vec4 frag;
+float n(vec2 v){return texture(field,v).r-.5;}
+float shadow(float key){
+ if(any(lessThan(sunCoord,vec3(.005)))||any(greaterThan(sunCoord,vec3(.995))))return 1.;
+ vec3 p=sunCoord;
+ p.z-=.00054+.0012*(1.-key);
+ vec2 w=vec2(.00063,.00024);
+ float lit=texture(shade,p);
+ for(int i=0;i<4;i++){
+  lit+=texture(shade,p+vec3(w,0.));
+  w=vec2(-w.y,w.x);
+ }
+ return lit*.2;
+}
+void main(){
+ vec3 d=world-eye;
+ float r=length(d);
+ vec3 V=normalize(-d);
+ vec3 N=normalize(cross(dFdx(world),dFdy(world)));
+ vec3 L=normalize(vec3(-.55,-.27,1.));
+ float key=max(dot(N,L),0.);
+ float sun=shadow(key);
+ float light=.69+.25*N.z+.17*key+.13*key*sun;
+ vec2 uv=world.xy+world.z*vec2(.38,.63);
+ vec2 side=vec2(world.x+.72*world.y,world.z);
+ vec3 rgb;
+ if(type==0){
+  vec2 screen=gl_FragCoord.xy/vec2(textureSize(bank,0));
+  float core=smoothstep(.21,.82,tint);
+  float plunge=flow.z;
+  vec2 q=flow.xy;
+  // Slowly rotating backwash at the margins, with faster threads in the
+  // current. Each scale has a different travel time, not one rigid scroll.
+  vec2 bend=vec2(n(q*.17+vec2(.021,-.062)*time),n(q*.23+vec2(.012,.091)*time));
+  q+=bend*(.105+.27*(1.-core)+.16*plunge);
+  vec2 p=q*vec2(.35,.29)+vec2(0.,.34*time);
+  vec2 warp=vec2(n(p*1.31+time*vec2(-.016,.048)),n(p*.87+time*vec2(.013,-.042)));
+  p+=warp*(.052+.027*plunge);
+  float surge=n(p)+.57*n(p*2.34+warp*.12+vec2(.016,.12)*time);
+  vec2 micro=p*7.15+.24*warp+vec2(.06,-.14)*time;
+  float lace=n(micro)+.59*n(micro*2.1+surge*.22);
+  float roil=n(p*vec2(4.7,2.1)+warp*.45+vec2(-.026,.18)*time);
+  float spindrift=1.-smoothstep(.01,.14,abs(lace+.15*roil));
+  // Break long streaks into irregular foam cells in the aerated water.
+  // Include height in the coordinate to keep detail on the vertical curtains.
+  vec2 sheet=vec2(flow.x+.12*world.z,flow.y+.32*world.z);
+  vec2 churn=sheet*vec2(1.12,.92)+vec2(.026,.98)*time;
+  vec2 tumble=vec2(n(churn*.85),n(churn*1.15+vec2(.042,.036)*time));
+  float frothGrain=n(churn*6.2+tumble*.25)+.65*n(churn*13.4+.12*warp);
+  float cells=abs(n(churn*1.4+tumble*.124)+.21*frothGrain);
+  float ridges=1.-smoothstep(.015,.151,cells);
+  float fill=tint+.345*surge+.205*roil+.145*lace+.087*frothGrain;
+  float foam=smoothstep(.185,.776,fill);
+  float broken=smoothstep(.185,.408,roil+.21*lace+.35*surge);
+  float tail=smoothstep(9.8,11.05,world.y)*(1.-smoothstep(13.85,16.6,world.y));
+  foam+=broken*(.13+tail*.49)*(1.-foam);
+  float filaments=smoothstep(.18,.66,fill)*spindrift;
+  // Ripples pick up a broken reflection of the dark banks and cool sky.
+  float lip=exp(-pow(abs(world.y-9.56)*1.72,2.))+exp(-pow(abs(world.y-14.72)*2.03,2.));
+  vec3 meanN=normalize(vec3(.19*surge,-2.35*lip,1.));
+  vec3 surface=normalize(mix(N,meanN,.64)+vec3(.64*warp.x,.52*roil,.15*lace));
+  float fresnel=pow(1.-clamp(dot(surface,V),0.,1.),3.);
+  vec2 ray=clamp(screen+vec2(.038*roil,.084+.054*surge)+surface.xy*.06,vec2(.002),vec2(.998));
+  vec3 trees=texture(bank,ray).rgb;
+  vec3 water=mix(vec3(.089,.084,.065),trees*vec3(.58,.66,.71),.65);
+  water=mix(water,vec3(.79,.846,.93),clamp(.13+.81*fresnel+.25*warp.y+.23*lace,0.,1.));
+  vec3 tannin=vec3(.822,.763,.612);
+  vec3 froth=mix(tannin,vec3(.99,.993,.985),clamp(.67+surge*.65+roil*.47+.23*plunge,0.,1.));
+  rgb=mix(water,froth,foam);
+  rgb+=.083*lace+.051*surge+.086*filaments+.047*fresnel;
+  rgb*=.952+.047*max(0.,dot(surface,L))+.023*surface.z;
+  rgb+=.088*frothGrain+.035*n(p*19.15+vec2(.11,.73)*time+warp);
+  rgb+=foam*(.108*ridges-.023+.044*tumble.y);
+  rgb+=.085*plunge*core;
+  rgb+=.055*smoothstep(.36,.65,lace)*smoothstep(.16,.67,tint);
+ }else if(type==7){
+  // The cached riverbank behind the ice provides transmitted color. Facets
+  // bend the sample and graze the winter sky on opposite sides of a drip.
+  vec2 screen=gl_FragCoord.xy/vec2(textureSize(bank,0));
+  float rings=n(vec2(side.x*7.6,world.z*12.));
+  vec3 cylinder=normalize(flow);
+  float facets=n(vec2(side.x*21.,world.z*1.17));
+  vec3 facet=normalize(mix(cylinder,N,.097)+vec3(rings*.14,facets*.18,rings*.23));
+  vec2 across=(facet*mat3(view)).xy;
+  vec3 transmitted=texture(bank,clamp(screen-across*.012,vec2(0.),vec2(1.))).rgb;
+  float rim=pow(1.-clamp(dot(V,facet),0.,1.),2.);
+  float streak=pow(abs(dot(facet,normalize(vec3(.62,-.77,.15)))),24.);
+  float ice=clamp(.235+.59*rim+.14*tint+.21*rings+.11*facets+.16*smoothstep(.88,1.,tint),.10,.96);
+  rgb=mix(transmitted*vec3(.84,.93,1.),vec3(.746,.847,.915),ice);
+  rgb+=vec3(.49,.52,.55)*streak+vec3(.16,.2,.23)*max(0.,facet.z);
+  rgb+=.12*(1.-smoothstep(.01,.19,tint));
+  rgb+=.29*pow(abs(dot(facet,normalize(vec3(-.22,-.97,.04)))),40.);
+  rgb+=vec3(.26,.29,.30)*smoothstep(.74,.99,abs(across.x));
+ }else if(type==1||type==4){
+  float k=type==1?.32+.22*n(uv*1.4):tint;
+  float vein=0.;
+  if(type==4){
+   vec4 sampleLeaf=texture(leaves,leafUV);
+   if(sampleLeaf.a<.42) discard;
+   vein=sampleLeaf.r-.52;
+  }
+  vec3 dark=vec3(.177,.111,.096),red=vec3(.415,.214,.147);
+  vec3 pigment=mix(dark,red,smoothstep(.08,.73,k));
+  rgb=mix(pigment,vec3(.686,.453,.254),smoothstep(.68,1.,k));
+  rgb=mix(rgb,vec3(.36,.276,.24),.45*smoothstep(.14,.39,n(uv*.34)));
+  rgb+=.095*n(uv*2.)+.108*n(uv*7.1)+.064*n(uv*18.)+.30*vein;
+  rgb*=light*(type==1?.85:1.12);
+  // Wet edges reflect the overshadowing sky.
+  rgb+=vec3(.15,.16,.18)*pow(1.-max(0.,dot(N,V)),5.)*smoothstep(-.34,.32,n(uv*3.));
+ }else if(type==2){
+  // World-space sediment follows the same dip as the mesh. Weathering
+  // exposes thin light rims, darker seams, and moss on upward-facing beds.
+  float grade=world.z-.046*world.y-.77*smoothstep(13.,18.,world.y);
+  float along=world.x*.58+world.y*.83;
+  vec2 q=vec2(along,grade);
+  float mass=n(world.xy*.58+grade*.24)+.49*n(q*1.87);
+  float splits=n(vec2(along*.57,grade*1.72));
+  float plane=grade+.03*mass+.008*splits+.003*n(uv*6.);
+  vec2 beds=vec2(along*.47,plane*4.8);
+  float bedding=n(beds)+.59*n(beds*vec2(3.3,2.67))+.32*n(beds*vec2(6.,5.7));
+  float seam=smoothstep(.15,.43,bedding);
+  float mineral=smoothstep(.15,.42,-bedding+.24*mass);
+  float grit=n(uv*12.3)+.47*n(side*26.);
+  float flake=n(vec2(along*2.2,plane*10.4));
+  float up=clamp(N.z,0.,1.);
+  float fissure=abs(n(vec2(along*.49,plane*1.06)+splits*.044));
+  float cracks=(1.-smoothstep(.009,.029,fissure))*smoothstep(-.1,.15,mass+splits);
+  float fissile=n(vec2(along*2.14,plane*21.)+vec2(.04,.14)*flake);
+  float damp=1.-smoothstep(.4,1.85,grade);
+  float recess=1.-smoothstep(-.66,.32,N.z);
+  vec3 shale=mix(vec3(.17,.178,.183),vec3(.415,.40,.35),tint);
+  shale+=.127*mass+.14*grit+.151*flake+.119*fissile;
+  shale-=.14*cracks;
+  shale+=.06+.055*up;
+  float grains=n(vec2(along*29.,plane*41.))+.48*n(side*59.);
+  shale+=grains*.137;
+  shale+=mineral*vec3(.178,.172,.151)-seam*.148;
+  shale+=vec3(.065,.058,.048)*up;
+  // Small grain normals catch light on wet cleavage planes.
+  vec3 wetNormal=normalize(N+vec3(.24*flake,.18*grit,.34*bedding));
+  float sheen=pow(1.-clamp(dot(wetNormal,V),0.,1.),4.);
+  float film=clamp(.25+damp*.53+.61*splits,0.,1.);
+  rgb=shale*light*(1.-.28*film)*(1.-.48*recess);
+  rgb+=vec3(.142,.173,.209)*sheen*film*(.27+.73*up);
+  float stain=n(uv*.93)+.46*n(side*3.3)+.21*grit;
+  float moss=smoothstep(.18,.51,stain+.24*up-.155*damp);
+  vec3 tuft=mix(vec3(.141,.167,.067),vec3(.42,.452,.20),clamp(.51+grit+.47*mass,0.,1.));
+  rgb=mix(rgb,tuft*light,moss*.91);
+  rgb+=vec3(.245,.25,.215)*smoothstep(.35,.55,grit+stain*.37)*(.33+.67*up);
+ }else if(type==3){
+  vec2 q=side*vec2(3.,.5);
+  q.x+=.012*n(q*.67)+.031*n(side*.35);
+  float bark=n(q)+.6*n(q*3.5)+.37*n(q*8.);
+  float grooves=smoothstep(.17,.46,n(q*1.75)+n(q*5.)*.4);
+  rgb=mix(vec3(.227,.183,.156),vec3(.545,.488,.439),tint);
+  rgb+=.23*bark+.175*n(side*9.)-.129*grooves;
+  float lichen=smoothstep(.29,.54,n(side*1.15)+.58*n(side*6.)+.24*n(side*24.));
+  rgb=mix(rgb,vec3(.64,.66,.487)+n(side*13.)*.25,lichen);
+  rgb*=.76+.33*key+.13*N.z;
+ }else if(type==5){
+  rgb=mix(vec3(.21,.267,.093),vec3(.611,.63,.263),tint)*(.98+key*.21);
+  if(leafUV.x>0.){
+   vec4 blade=texture(leaves,leafUV);
+   if(blade.a<.36)discard;
+   rgb+=(blade.r-.52)*.32;
+  }
+  rgb+=.09*n(uv*7.)+.052*key;
+ }else{rgb=vec3(1.);}
+ float shadowing=(type==0?.073:type==7?.04:.215)*(1.-sun);
+ rgb*=vec3(1.)-vec3(1.,.94,.78)*shadowing;
+ float air=1.-exp(-.00067*max(0.,r-5.)*max(0.,r-5.));
+ frag=vec4(mix(rgb,vec3(.797,.826,.869),air),1.);
+}

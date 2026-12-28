@@ -1,0 +1,67 @@
+namespace winter
+
+test "two touches scale the camera, then one orbits it" {
+    let st=State {renderer:Renderer.new()}
+    let cmds=web.Cmds.new<Msg>()
+    let _=on(mut st,.Down,web.Event.text(9,"100,160,100,160,400,800,1,1,0"),mut cmds)
+    let _=on(mut st,.Down,web.Event.text(9,"200,160,200,160,400,800,2,1,0"),mut cmds)
+    let _=on(mut st,.Drag,web.Event.text(10,"300,160,300,160,400,800,2,1,0"),mut cmds)
+    assert st.cam.zoom==2.0
+    let _=on(mut st,.Up,web.Event.text(11,"100,160,100,160,400,800,1,0,0"),mut cmds)
+    let _=on(mut st,.Drag,web.Event.text(10,"350,160,350,160,400,800,2,1,0"),mut cmds)
+    assert st.cam.yaw>0.19 && st.cam.yaw<0.21
+    let _=on(mut st,.Detail,web.Event.empty(),mut cmds)
+    assert st.cam.close
+    let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
+    assert !st.cam.close && st.cam.zoom==1.0
+}
+
+test "animation skips static drawing and geometry uploads" {
+    let g=web.GpuBuf.new()
+    let r=Renderer.new()
+    r.first=90
+    r.last=120
+    r.count=270
+    let frame=web.FrameEvent.parse("12,0,2,390,844,0")
+    r.frame(mut g,Camera {},frame,true,0.0)
+    let full=g.encoded_len()
+    assert r.width==780 && r.height==1688
+    g.clear()
+    r.frame(mut g,Camera {},frame,false,0.07)
+    assert g.encoded_len()<full
+    assert g.encoded_len()<512
+}
+
+test "shale bed faces remain ordered on both walls" {
+    for d in [-1.0f64,1.0] {
+        for j in 0..471 {
+            let y=-0.8+j.to_f64()*0.06
+            for i in 0..21 {
+                let bed=shelf(y,d,i)
+                assert bed.floor<bed.top
+                assert bed.chip>0.0
+            }
+        }
+    }
+}
+
+test "the main ice curtain has open air below the supporting bed" {
+    for j in 148..160 {
+        let y=-0.8+j.to_f64()*0.06
+        let ledge=shelf(y,-1.0,7)
+        let root=ledge.x-ledge.chip-0.055
+        assert root>shelf(y,-1.0,8).x
+        assert root>shelf(y,-1.0,9).x
+        assert ledge.floor>1.1
+    }
+}
+test "ice view toggles and returns to the original composition" {
+    let st=State {renderer:Renderer.new()}
+    let cmds=web.Cmds.new<Msg>()
+    let _=on(mut st,.Ice,web.Event.empty(),mut cmds)
+    assert st.cam.ice && !st.cam.close
+    let _=on(mut st,.Plus,web.Event.empty(),mut cmds)
+    assert st.cam.zoom>1.0
+    let _=on(mut st,.Ice,web.Event.empty(),mut cmds)
+    assert !st.cam.ice && st.cam.zoom==1.0
+}

@@ -1,0 +1,7 @@
+* text=auto
+*.blood text eol=lf
+*.sh text eol=lf
+*.vert text eol=lf
+*.frag text eol=lf
+*.wasm binary
+*.webp binary

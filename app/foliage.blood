@@ -1,0 +1,51 @@
+namespace winter
+
+// Horizontal widths along oak, beech, maple and willow blades, from tip to stem.
+fn outline(kind:u64, h:f64) -> f64 {
+    if h<0.0 || h>=1.0 { return 0.0 }
+    let j=(h*20.0).to_u64()
+    let oak=[0.0f64,0.21,0.26,0.18,0.59,0.48,0.26,0.76,0.9,0.6,0.32,0.73,0.83,0.6,0.25,0.42,0.62,0.51,0.34,0.17,0.0]
+    let maple=[0.0f64,0.08,0.14,0.27,0.21,0.34,0.25,0.87,0.76,0.93,0.68,0.5,0.88,0.45,0.52,0.94,0.7,0.45,0.4,0.2,0.0]
+    let f=h*20.0-j.to_f64()
+    if kind==0 {return mix(oak[j],oak[j+1],smooth(f))}
+    if kind==2 {return mix(maple[j],maple[j+1],f)}
+    s(h*3.14159265).pow(if kind==1 {0.78}else{0.96})*(0.67+0.37*h)+f*0.057
+}
+fn atlas() -> std.bytes.Bytes {
+    let pixels=std.bytes.Bytes.with_capacity(1048576)
+    let seed:i64=3721
+    for j in 0..512 {
+        let h=(j%128).to_f64()/108.0-0.04
+        let variant=(j/128).to_f64()
+        for i in 0..512 {
+            let kind=i/128
+            let x=(i%128).to_f64()/64.0-1.0+0.055*s(variant*7.0+h*4.0)
+            let edge=outline(kind,h)*(0.963+0.072*s(x*4.0+variant))+0.037*(rnd(mut seed)-0.5)
+            let stain=noise(x*7.0+variant,h*17.0)
+            let stem=x.abs()<0.017 && h>0.03 && h<1.086
+            let inside=stem || (h>0.0 && x.abs()<edge && stain<0.66-variant*0.036)
+            let t=h+x.abs()*0.24+x*x*0.086
+            let vein=t*(if kind%2==0 {5.0}else{11.0})
+            let ridge=if stem {0.29}else if (vein-vein.round()).abs()<0.036 {0.16}else{0.0}
+            let pigment=clamp(0.51+ridge+stain*0.18+rnd(mut seed)*0.05)
+            let value=(pigment*255.0).to_u8()
+            pixels.push_byte(value)
+            pixels.push_byte(value)
+            pixels.push_byte(value)
+            pixels.push_byte(if inside {255u8}else{0u8})
+        }
+    }
+    move pixels
+}
+fn field() -> std.bytes.Bytes {
+    let p=std.bytes.Bytes.with_capacity(262144)
+    let noise_pixels=Vec.filled<f32>(65536,0.0)
+    texture(mut noise_pixels.view_of_mut())
+    for n in noise_pixels {
+        p.push_byte((n*255.0).to_u8())
+        p.push_byte(0)
+        p.push_byte(0)
+        p.push_byte(255)
+    }
+    move p
+}

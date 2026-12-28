@@ -1,0 +1,186 @@
+namespace winter
+
+@derive(Copy)
+struct Camera { yaw:f64=0.0,pitch:f64=0.419,zoom:f64=1.0,close:bool=false,ice:bool=false }
+
+@derive(Copy,Eq)
+enum Msg { Live,Still,Play,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Wheel }
+
+@derive(Copy)
+struct Touch { id:u32=0,x:f64=0.0,y:f64=0.0,down:bool=false }
+fn Touch.distance(a:Touch,b:Touch) -> f64 {
+    let x=a.x-b.x
+    let y=a.y-b.y
+    (x*x+y*y).sqrt()
+}
+struct State {
+    renderer:Renderer
+    cam:Camera=Camera {}
+    one:Touch=Touch {}
+    two:Touch=Touch {}
+    live:bool=true
+    ready:bool=false
+    dirty:bool=true
+    hint:bool=true
+    animated:bool=true
+    pending:bool=false
+    lost:bool=false
+    time:f64=0.0
+    prev:f64=0.0
+}
+fn State.wake(mut st:State,mut cmds:web.Cmds<Msg>) {
+    if !st.pending && st.live && !st.lost {
+        st.pending=true
+        cmds.raf(1)
+    }
+}
+fn init(mut st:State,mut cmds:web.Cmds<Msg>) {
+    cmds.match_media(2,"(prefers-reduced-motion: reduce)")
+    cmds.observe_resize(3,"#scene")
+    st.wake(mut cmds)
+}
+fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
+    let redraw=true
+    match msg {
+        .Still => {st.live=false;st.one=Touch {};st.two=Touch {}}
+        .Live => st.live=true
+        .Play => st.animated=!st.animated
+        .Detail => st.cam=if st.cam.close {Camera {}}else{Camera {close:true,pitch:0.94,yaw:-0.46}}
+        .Reset => {st.cam=Camera {};st.hint=true}
+        .Ice => st.cam=if st.cam.ice {Camera {}}else{Camera {ice:true,pitch:0.105,yaw:-0.586}}
+        .Plus => st.cam.zoom*=1.23
+        .Minus => st.cam.zoom/=1.23
+        .Wheel => {
+            let wheel=web.WheelEvent.parse(ev.value)
+            st.cam.zoom*=(-0.001*wheel.dy).exp()
+            redraw=false
+        }
+        .Down => {
+            let p=web.PointerEvent.parse(ev.value)
+            let pt=Touch {id:p.pointer_id,x:p.x,y:p.y,down:true}
+            if !st.one.down {st.one=pt}else if !st.two.down {st.two=pt}
+            cmds.pointer_capture_sel("#scene",p.pointer_id,true)
+            st.hint=false
+        }
+        .Up => {
+            let p=web.PointerEvent.parse(ev.value)
+            if p.pointer_id==st.one.id {st.one=st.two;st.two=Touch {}}
+            else if p.pointer_id==st.two.id {st.two=Touch {}}
+            return false
+        }
+        .Drag => {
+            let p=web.PointerEvent.parse(ev.value)
+            if !st.one.down {return false}
+            let pt=Touch {id:p.pointer_id,x:p.x,y:p.y,down:true}
+            if st.two.down {
+                let last=st.one.distance(st.two)
+                if p.pointer_id==st.one.id {st.one=pt}else if p.pointer_id==st.two.id {st.two=pt}
+                if last>0.1 {st.cam.zoom*=st.one.distance(st.two)/last}
+            }else if p.pointer_id==st.one.id {
+                let low=if st.cam.close {0.57f64}else if st.cam.ice {-0.18f64}else{0.16f64}
+                let high=if st.cam.close {1.45f64}else if st.cam.ice {0.49f64}else{1.12f64}
+                let yaw=st.cam.yaw+1.6*(p.x-st.one.x)/p.width.max(1.0)
+                st.cam.yaw=if st.cam.ice {yaw.max(-1.05).min(-0.07)}else{yaw.max(-0.82).min(0.82)}
+                st.cam.pitch=(st.cam.pitch+1.6*(p.y-st.one.y)/p.height.max(1.0)).max(low).min(high)
+                st.one=pt
+            }
+            redraw=false
+        }
+    }
+    st.cam.zoom=st.cam.zoom.max(0.84).min(2.9)
+    st.dirty=true
+    st.wake(mut cmds)
+    redraw
+}
+fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bool {
+    match web.HostEvent.decode(kind,id,payload) {
+        .Frame(_,f) => {
+            st.pending=false
+            if !st.live || st.lost {return false}
+            let g=web.GpuBuf.new()
+            let ready=st.ready
+            let animate=st.animated && !st.cam.close
+            if st.renderer.stage<5 {
+                st.renderer.prepare(mut g)
+            }else if st.dirty || (animate && f.now_ms-st.prev>30.0) {
+                if animate {st.time+=((f.now_ms-st.prev)/1000.0).min(0.08)}
+                st.prev=f.now_ms
+                st.renderer.frame(mut g,st.cam,f,st.dirty,st.time)
+                st.ready=true
+                st.dirty=false
+            }
+            if !g.is_empty() {
+                let bytes=g.to_vec()
+                cmds.gpu_owned("#scene",move bytes)
+            }
+            if !st.ready || animate {st.wake(mut cmds)}
+            return ready!=st.ready
+        }
+        .Resize(_,_) => {st.dirty=true;st.wake(mut cmds)}
+        .Media(_,reduced) => {st.animated=!reduced;st.wake(mut cmds);return true}
+        .GpuContextLost(_,lost) => {
+            st.lost=lost
+            st.ready=false
+            st.dirty=true
+            st.renderer=Renderer.new()
+            st.wake(mut cmds)
+            return true
+        }
+        _ => {}
+    }
+    false
+}
+fn flag(value:bool)->str {if value {"true"}else{"false"}}
+fn icon(mut v:web.View<Msg>,id:str,label:str,msg:Msg,path:str,pressed:bool,hide:bool) {
+    v.button { v =>
+        v.id(id)
+        v.aria_label(label)
+        v.hidden(hide)
+        if msg==Msg.Detail || msg==Msg.Ice {v.attr("aria-pressed",flag(pressed))}
+        v.on_click(msg)
+        v.svg("0 0 24 24") { v => v.svg_path(path) }
+    }
+}
+fn draw(st:State,mut v:web.View<Msg>) {
+    v.canvas {v =>
+        v.id("scene")
+        v.aria_label("Interactive 3D woodland waterfall")
+        v.on_pointer_down(.Down)
+        v.on_pointer_move(.Drag)
+        v.on_pointer_up(.Up)
+        v.on_pointer_cancel(.Up)
+        v.on_lost_pointer_capture(.Up)
+        v.on_wheel(.Wheel)
+    }
+    v.img("winter.webp","Winter ravine with cascading water and wood ferns") {v => v.hidden(st.live && st.ready)}
+    v.main_el {v =>
+        v.header {v =>
+            v.div {v =>
+                v.h1 {v => v.text("Winter Ravine")}
+                v.small {v => v.text("Bloodshot · WASM")}
+            }
+            v.nav {v =>
+                v.button {v => v.id("live");v.attr("aria-pressed",flag(st.live));v.on_click(.Live);v.text("Live 3D")}
+                v.button {v => v.id("still");v.attr("aria-pressed",flag(!st.live));v.on_click(.Still);v.text("Still")}
+            }
+        }
+        v.footer {v =>
+            v.div {v =>
+                v.id("hint")
+                v.attr("role","status")
+                v.hidden(st.live && st.ready && (!st.hint || st.cam.close || st.cam.ice))
+                v.text(if !st.live {"High-resolution render"} else if st.lost {"Graphics paused"} else if !st.ready {"Growing the woodland…"} else {"Drag to orbit · Pinch or scroll to zoom"})
+            }
+            v.nav {v =>
+                v.id("tools")
+                v.hidden(!st.ready || !st.live)
+                icon(mut v,"play",if st.animated {"Pause water"}else{"Play water"},.Play,if st.animated {"M8 5v14M16 5v14"}else{"M7 5l11 7-11 7Z"},false,st.cam.close)
+                icon(mut v,"detail",if st.cam.close {"Return to the waterfall"}else{"View leaf litter up close"},.Detail,"M6 18C0 5 14 8 20 3c1 13-4 19-14 15ZM3 21l12-12M9 15l.2-4M12 12l4-.2",st.cam.close,false)
+                icon(mut v,"ice",if st.cam.ice {"Return to the waterfall"}else{"View the icicles up close"},.Ice,"M12 2v20M9 5l3 3 3-3M9 19l3-3 3 3M3.34 7l17.32 10M4.4 11.1l4.1-1.1-1.1-4.1M19.6 12.9L15.5 14l1.1 4.1M3.34 17l17.32-10M4.4 12.9L8.5 14l-1.1 4.1M19.6 11.1L15.5 10l1.1-4.1",st.cam.ice,false)
+                icon(mut v,"minus","Zoom out",.Minus,"M5 12h14",false,false)
+                icon(mut v,"plus","Zoom in",.Plus,"M5 12h14M12 5v14",false,false)
+                icon(mut v,"reset","Reset view",.Reset,"M3 10a9 9 0 1 1 2 8M3 4v6h6",false,false)
+            }
+        }
+    }
+}

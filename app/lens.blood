@@ -1,0 +1,45 @@
+/// Square-pixel pinhole camera. Distances and Zoom are in comp pixels. The physical lens
+/// uses the same axis for film size, pixel span and angle of view (normally horizontal).
+/// Prepare the camera once per sample and reuse the Projection for every point and layer.
+namespace winter
+
+/// Solved camera settings. The default AE preset is a 50 mm lens on a 36 mm horizontal gate.
+@derive(Copy)
+pub struct Lens {
+    pub zoom_px: f64
+    pub focal_mm: f64
+    pub film_mm: f64
+    pub angle_deg: f64
+}
+
+@inline
+priv fn positive(x: f64) -> bool { x > 0.0 && std.f64.is_finite(x) }
+
+@inline
+priv fn open_angle(angle_deg: f64) -> bool { angle_deg > 0.0 && angle_deg < 180.0 }
+
+/// Similar triangles: zoom / span = focal / film = 1 / (2 tan(angle / 2)).
+@budget(max_heap_allocs: 0)
+pub fn Lens.from_focal(span_px: f64, focal_mm: f64, film_mm: f64) -> Option<Lens> {
+    if !positive(span_px) || !positive(focal_mm) || !positive(film_mm) { return .None }
+    let zoom_px = span_px * (focal_mm / film_mm)
+    if !positive(zoom_px) { return .None }
+    let angle_deg = std.f64.atan2(film_mm * 0.5, focal_mm) * (360.0 / std.f64.PI)
+    if !open_angle(angle_deg) { return .None }
+    .Some(Lens { zoom_px, focal_mm, film_mm, angle_deg })
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Lens.from_zoom(span_px: f64, zoom_px: f64, film_mm: f64) -> Option<Lens> {
+    if !positive(span_px) || !positive(zoom_px) { return .None }
+    let .Some(l) = Lens.from_focal(span_px, film_mm * (zoom_px / span_px), film_mm) else { return .None }
+    .Some(Lens { zoom_px, ..l })
+}
+
+@budget(max_heap_allocs: 0)
+pub fn Lens.from_angle(span_px: f64, angle_deg: f64, film_mm: f64) -> Option<Lens> {
+    if !open_angle(angle_deg) { return .None }
+    let half = angle_deg * (std.f64.PI / 360.0)
+    let .Some(l) = Lens.from_focal(span_px, 0.5 * film_mm / std.f64.tan(half), film_mm) else { return .None }
+    .Some(Lens { angle_deg, ..l })
+}

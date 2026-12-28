@@ -1,0 +1,128 @@
+namespace winter
+
+// Horizontal shale beds cross the bank's topographic contours. The thickness
+// varies gradually, while weathering and short joints break the exposed edges.
+struct Bed { x:f64, top:f64, floor:f64, chip:f64, shade:f64 }
+fn depth_at(i:u64) -> f64 {
+    let seams=[0.0f64,0.18,0.29,0.47,0.54,0.69,0.79,0.93,1.17,1.24,1.37,1.48,1.7,1.75,1.98,2.11,2.2,2.39,2.55,2.85,3.15,3.6]
+    seams[i]
+}
+fn bedding(y:f64,d:f64,z:f64) -> f64 {
+    let grade=1.97+0.046*y-0.29*d+0.77*smooth((y-13.0)/5.0)
+    let soil=0.61*ground(y,d,0.0)+0.195*(ground(y-0.22,d,0.0)+ground(y+0.22,d,0.0))
+    let drift=0.08*noise(0.53*y+d,z*0.83)+0.023*noise(1.5*y,z*2.3)
+    mix(soil+0.012,grade+drift,smooth(z/0.84))-z
+}
+fn shelf(y:f64,d:f64,i:u64)->Bed {
+    let k=i.to_f64()
+    let z=depth_at(i)
+    let ledge=smooth((y-5.1)/1.75)*(1.0-smooth((y-9.45)/1.24))
+    let lip=if i==7 {0.54}else if i==6 {0.33}else if i>7 {-0.34}else{0.0}
+    let taper=if d<0.0 {1.0}else{0.42}
+    let joint=noise(y*0.56+1.8*d,3.1*k+0.38)
+    let fracture=0.14*smooth((joint-0.11)*18.0)+0.065*noise(y*3.8,k*1.7)
+    let notch=0.088*smooth(8.0*(noise(y*2.8,z*1.5+d)-0.09))
+    let cap=if i==0 {0.17}else{0.0}
+    let front=0.17+0.13*s(k*2.9+d)+0.34*joint+fracture+lip*ledge*taper+cap-notch
+    let line=0.55*edge(y,d)+0.225*(edge(y-0.19,d)+edge(y+0.19,d))
+    let chip=0.012+0.054*clamp(0.5+noise(y*4.3+k,1.73*k+d))
+    let shade=clamp(0.49+0.22*s(k*4.82)+0.49*noise(y*0.47,d*2.2+k))
+    let sag=0.024*noise(9.0*y,k+1.5)
+    Bed { x:line-d*front,top:bedding(y,d,z)+sag,floor:bedding(y,d,depth_at(i+1))+sag,chip,shade }
+}
+fn Mesh.bank_rock(mut m:Mesh,d:f64) {
+    for i in 0..21 {
+        for j in 0..471 {
+            let y=-0.8+0.06*j.to_f64()
+            let b=shelf(y,d,i)
+            let k=m.nv
+            let h=b.top-b.floor
+            let cut=b.chip.min(h*0.32)
+            let back=edge(y,d)+d*0.9
+            let inside=if i==0 {ground(y,d,0.0)+0.02}else{b.top}
+            // A dark root fills joints behind each fractured, bevelled rim.
+            m.vertex(if i==0 {edge(y,d)}else{back},y,if i==0 {inside-0.009}else{inside-0.23},2.0,0.0)
+            m.vertex(b.x+d*(0.11+b.chip*1.4),y,b.top-0.009,2.0,b.shade*0.69)
+            m.vertex(b.x+d*b.chip,y,b.top,2.0,b.shade)
+            m.vertex(b.x,y,b.top-cut,2.0,b.shade)
+            m.vertex(b.x+d*b.chip*0.65,y,b.floor+cut,2.0,b.shade*0.76)
+            m.vertex(b.x+d*(b.chip+0.024),y,b.floor,2.0,b.shade*0.40)
+            m.vertex(back,y,b.floor-0.24,2.0,0.02)
+            if j>0 {m.link(k-7,k,7)}
+        }
+    }
+}
+
+// Tapered, fluted lengths of drip ice. Each cluster starts at the underside
+// of the same mesh cross sections as its supporting ledge.
+fn Mesh.drip(mut m:Mesh,mut seed:i64,x:f64,y:f64,z:f64,long:f64,width:f64) {
+    let phase=6.283*rnd(mut seed)
+    let lean=0.047*(rnd(mut seed)-0.5)
+    for row in 0..9 {
+        let t=row.to_f64()/8.0
+        let k=m.nv
+        let collar=0.76*(1.0-smooth(t/0.28))
+        let radius=width*(0.027+(1.0-t).pow(0.81)+collar)*(1.0+0.069*s(phase+24.0*t))
+        // Pack the azimuth into the fractional part of the material tag.
+        for j in 0..8 {
+            let a=phase+j.to_f64()*0.7853981634
+            let r=radius*(0.955+0.09*rnd(mut seed))
+            m.vertex(x+r*c(a)+lean*long*t,y+r*s(a)+0.005*s(t*4.0+phase),z-long*t,7.0+a/13.0,t)
+        }
+        if row>0 {m.link(k-8,k,8)}
+    }
+}
+fn Mesh.ice_group(mut m:Mesh,mut seed:i64,d:f64,from:u64,n:u64,scale:f64) {
+    for j in from..from+n {
+        let y=-0.8+j.to_f64()*0.06
+        let b=shelf(y,d,7)
+        let taper=s(3.14159265*(j-from+1).to_f64()/(n+1).to_f64())
+        let len=scale*(0.048+taper*(0.081+0.30*rnd(mut seed)))
+        let x=b.x+d*(b.chip+0.052)
+        let width=0.012+len*0.071
+        m.drip(mut seed,x,y,b.floor+0.024,len,width)
+        if rnd(mut seed)>0.31 {
+            m.drip(mut seed,x+d*0.045,y+0.027,b.floor+0.04,len*0.69,width*0.74)
+        }
+    }
+}
+fn Mesh.ice(mut m:Mesh) {
+    let seed:i64=69112
+    m.ice_group(mut seed,-1.0,130,9,1.11)
+    m.ice_group(mut seed,-1.0,140,6,0.83)
+    m.ice_group(mut seed,-1.0,148,12,1.24)
+    m.ice_group(mut seed,-1.0,163,5,0.81)
+    m.ice_group(mut seed,1.0,138,6,0.76)
+    m.ice_group(mut seed,1.0,154,5,0.84)
+}
+// Partial sheets split off the thicker beds. Both ends die back into the
+// parent face, leaving a thin irregular fracture and a broken catchlight.
+fn Mesh.flake(mut m:Mesh,d:f64,i:u64,start:u64,span:u64,k:f64,f:f64) {
+    for j in 0..span+1 {
+        let t=j.to_f64()/span.to_f64()
+        let y=-0.8+(start+j).to_f64()*0.06
+        let b=shelf(y,d,i)
+        let width=0.016+(0.028+0.101*k)*s(3.14159265*t).pow(0.45)
+        let z=mix(b.floor,b.top,f)+0.021*(t-0.5)+0.013*noise(7.8*y,f)
+        let thick=0.013+0.026*k
+        let xx=b.x-d*width
+        let index=m.nv
+        m.vertex(b.x+d*0.21,y,z+0.016,2.0,b.shade)
+        m.vertex(xx+d*0.014,y,z+0.008,2.0,b.shade+0.15)
+        m.vertex(xx,y,z-0.008,2.0,b.shade)
+        m.vertex(xx+d*b.chip,y,z-thick,2.0,b.shade*0.56)
+        m.vertex(b.x+d*0.18,y,z-thick,2.0,0.11)
+        if j>0 { m.link(index-5,index,5) }
+    }
+}
+fn Mesh.shards(mut m:Mesh,d:f64) {
+    let seed:i64=if d<0.0 {8191}else{613}
+    for j in 0..146 {
+        let start=95+(rnd(mut seed)*154.0).to_u64()
+        let span=2+(rnd(mut seed)*11.0).to_u64()
+        let i=(rnd(mut seed)*14.0).to_u64()
+        let k=rnd(mut seed)
+        let f=0.26+0.53*rnd(mut seed)
+        m.flake(d,i,start,span,k,f)
+    }
+}

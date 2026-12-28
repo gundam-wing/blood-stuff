@@ -1,0 +1,96 @@
+--- a/js/blood-gpu.js
++++ b/js/blood-gpu.js
+@@ -240,6 +240,46 @@
+       } else {
+         st.currentProgram = null;
+       }
++    } else if (op === 33) { // Allocate uninitialized vertex or index storage
++      const id = u(), size = u(), target = bytes[p++] ? gl.ELEMENT_ARRAY_BUFFER : gl.ARRAY_BUFFER;
++      const buf = gl.createBuffer();
++      gl.bindBuffer(target, buf);
++      gl.bufferData(target, size, gl.STATIC_DRAW);
++      st.buffers.set(id, {buf, size, target});
++    } else if (op === 34) {
++      const id = u(), first = u(), length = u();
++      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, st.buffers.get(id).buf);
++      gl.drawElements(gl.TRIANGLES, length, gl.UNSIGNED_INT, first * 4);
++    } else if (op === 35) { // Depth texture with optional color attachment and comparison
++      const id = u(), depth = u(), color = u(), w = u(), h = u(), compare = bytes[p++];
++      const tex = gl.createTexture(), fbo = gl.createFramebuffer(), t = gl.TEXTURE_2D;
++      gl.deleteTexture(st.textures.get(depth)?.tex || null);
++      gl.deleteFramebuffer(st.fbos.get(id)?.fbo || null);
++      gl.bindTexture(t, tex);
++      gl.texImage2D(t, 0, gl.DEPTH_COMPONENT24, w, h, 0, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null);
++      for (const axis of [gl.TEXTURE_WRAP_S, gl.TEXTURE_WRAP_T]) gl.texParameteri(t, axis, gl.CLAMP_TO_EDGE);
++      for (const filter of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(t, filter, compare ? gl.LINEAR : gl.NEAREST);
++      if (compare) gl.texParameteri(t, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
++      gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
++      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, t, tex, 0);
++      if (color) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, t, st.textures.get(color).tex, 0);
++      else { gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); }
++      if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) throw Error("Incomplete depth target");
++      gl.bindFramebuffer(gl.FRAMEBUFFER, st.fbos.get(st.currentFbo)?.fbo || null);
++      st.textures.set(depth, {tex, w, h});
++      st.fbos.set(id, {fbo, texId: color});
++    } else if (op === 36) {
++      if (bytes[p++]) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
++      if (bytes[p++]) gl.clear(gl.DEPTH_BUFFER_BIT);
++    } else if (op === 37) {
++      const src = u(), w = u(), h = u();
++      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, st.fbos.get(src).fbo);
++      gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT, gl.NEAREST);
++      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, st.fbos.get(st.currentFbo)?.fbo || null);
++    } else if (op === 38) {
++      gl.bindTexture(gl.TEXTURE_2D, st.textures.get(u()).tex);
++      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
++      gl.generateMipmap(gl.TEXTURE_2D);
+     } else if (op === OP_CREATE_BUFFER) {
+       const id = u();
+       const dataBytes = blobRef();
+@@ -256,8 +296,8 @@
+       const dataBytes = blobRef();
+       const entry = st.buffers.get(id);
+       if (entry) {
+-        gl.bindBuffer(gl.ARRAY_BUFFER, entry.buf);
+-        gl.bufferSubData(gl.ARRAY_BUFFER, offset, dataBytes);
++        gl.bindBuffer(entry.target || gl.ARRAY_BUFFER, entry.buf);
++        gl.bufferSubData(entry.target || gl.ARRAY_BUFFER, offset, dataBytes);
+       }
+     } else if (op === OP_CREATE_TEXTURE_RGBA) {
+       const id = u(), w = u(), h = u();
+--- a/pkg/web/gpu.blood
++++ b/pkg/web/gpu.blood
+@@ -400,3 +400,33 @@
+     for i in 0..vals.len() { b.push_f32(vals[i]) }
+     b.count += 1u32
+ }
++
++// BWGL extension 33–38. Generic indexed geometry and depth targets.
++pub fn GpuBuf.reserve_buffer(mut b:GpuBuf,id:u32,len:u32,index:bool) {
++    b.ops.push_byte(33); b.push_var(id); b.push_var(len)
++    b.ops.push_byte(if index {1u8}else{0u8})
++    b.count+=1
++}
++pub fn GpuBuf.indexed(mut b:GpuBuf,id:u32,start:u32,count:u32) {
++    b.ops.push_byte(34); b.push_var(id); b.push_var(start); b.push_var(count)
++    b.count+=1
++}
++pub fn GpuBuf.depth_target(mut b:GpuBuf,id:u32,depth:u32,color:u32,w:u32,h:u32,compare:bool) {
++    b.ops.push_byte(35); b.push_var(id); b.push_var(depth); b.push_var(color)
++    b.push_var(w); b.push_var(h); b.ops.push_byte(if compare {1u8}else{0u8})
++    b.count+=1
++}
++pub fn GpuBuf.depth_test(mut b:GpuBuf,enabled:bool,clear:bool) {
++    b.ops.push_byte(36)
++    b.ops.push_byte(if enabled {1u8}else{0u8})
++    b.ops.push_byte(if clear {1u8}else{0u8})
++    b.count+=1
++}
++pub fn GpuBuf.blit(mut b:GpuBuf,src:u32,w:u32,h:u32) {
++    b.ops.push_byte(37); b.push_var(src); b.push_var(w); b.push_var(h)
++    b.count+=1
++}
++pub fn GpuBuf.mipmaps(mut b:GpuBuf,id:u32) {
++    b.ops.push_byte(38); b.push_var(id)
++    b.count+=1
++}

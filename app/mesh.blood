@@ -1,0 +1,166 @@
+namespace winter
+
+// Interleaved XYZ, material tag, and tint. All triangles have 32-bit indices.
+pub struct Mesh {
+    vertices: std.bytes.Bytes
+    indices: std.bytes.Bytes
+    seed: i64 = 381
+    nv: u32 = 0
+    water: u32 = 0
+    end_water: u32 = 0
+    row: [u32; 101] = [0u32; 101]
+    last: u32 = 0
+}
+fn Mesh.new() -> Mesh {
+    Mesh { vertices: std.bytes.Bytes.with_capacity(19000000), indices: std.bytes.Bytes.with_capacity(13400000) }
+}
+fn Mesh.rand(mut m: Mesh) -> f64 { rnd(mut m.seed) }
+fn Mesh.vertex(mut m: Mesh,x:f64,y:f64,z:f64,t:f64,k:f64) {
+    m.vertices.push_u32_le(x.to_f32().to_bits())
+    m.vertices.push_u32_le(y.to_f32().to_bits())
+    m.vertices.push_u32_le(z.to_f32().to_bits())
+    m.vertices.push_u32_le(t.to_f32().to_bits())
+    m.vertices.push_u32_le(k.to_f32().to_bits())
+    m.nv += 1
+}
+fn Mesh.tri(mut m: Mesh,a:u32,b:u32,d:u32) {
+    m.indices.push_u32_le(a)
+    m.indices.push_u32_le(b)
+    m.indices.push_u32_le(d)
+}
+fn Mesh.quad(mut m: Mesh,a:u32,b:u32,d:u32,e:u32) {
+    m.tri(a,b,d)
+    m.tri(a,d,e)
+}
+fn Mesh.grid(mut m:Mesh,x:f64,y:f64,z:f64,kind:f64,tint:f64,col:u64,line:u64) {
+    let a=m.nv
+    m.vertex(x,y,z,kind,tint)
+    if col>0 && line>0 { m.quad(m.last,m.row[col],a,m.row[col-1]) }
+    m.last=m.row[col]
+    m.row[col]=a
+}
+fn Mesh.link(mut m:Mesh,b:u32,k:u32,n:u32) {
+    for j in 0u32..n {
+        let a=(j+1)%n
+        m.quad(b+j,b+a,k+a,k+j)
+    }
+}
+
+@derive(Copy)
+struct Frame { u:f64=0.0,v:f64=0.0,w:f64=0.0,base:u32=0,n:u32=0 }
+fn Mesh.segment(mut m:Mesh,mut frame:Frame,x:f64,y:f64,z:f64,r:f64,shade:f64,xx:f64,yy:f64,zz:f64,rad:f64) {
+    let dx=xx-x
+    let dy=yy-y
+    let dz=zz-z
+    let len=(dx*dx+dy*dy+dz*dz).sqrt()
+    if len<0.000001 { return }
+    let ax=dx/len
+    let ay=dy/len
+    let az=dz/len
+    let first=frame.n==0
+    if first {
+        frame.n=if r>0.066 {10} else if r>0.016 {6} else {3}
+        if az.abs()<0.94 {frame.w=1.0} else {frame.u=1.0}
+    }
+    let dot=frame.u*ax+frame.v*ay+frame.w*az
+    let u=frame.u-dot*ax
+    let v=frame.v-dot*ay
+    let w=frame.w-dot*az
+    let norm=(u*u+v*v+w*w).sqrt()
+    if norm<0.000001 { return }
+    u=u/norm
+    v=v/norm
+    w=w/norm
+    let sx=ay*w-az*v
+    let sy=az*u-ax*w
+    let sz=ax*v-ay*u
+    for j in 0..2 {
+        if j==0 && !first { continue }
+        let start=m.nv
+        let radius=if j==0 {r} else {rad}
+        for i in 0u32..frame.n {
+            let a=i.to_f64()*6.28318530718/frame.n.to_f64()
+            let p=c(a)*radius
+            let q=s(a)*radius
+            m.vertex((if j==0 {x} else {xx})+p*u+q*sx,(if j==0 {y} else {yy})+p*v+q*sy,(if j==0 {z} else {zz})+p*w+q*sz,3.0,shade)
+        }
+        if j==1 { m.link(frame.base,start,frame.n) }
+        frame=Frame {u,v,w,base:start,n:frame.n}
+    }
+}
+
+fn Mesh.fern(mut m:Mesh,x:f64,y:f64,z:f64) {
+    for j in 0..8 {
+        let a=j.to_f64()*2.4+m.rand()*0.42
+        let l=0.24+m.rand()*0.36
+        let u=c(a)*l
+        let v=s(a)*l
+        let tint=m.rand()
+        let arc=0.41+0.57*m.rand()
+        let bend=m.rand()*0.5-0.25
+        let ax=x
+        let ay=y
+        let az=z
+        for i in 1..16 {
+            let f=i.to_f64()/15.0
+            let px=x+u*f-v*bend*f*f
+            let py=y+v*f+u*bend*f*f
+            let pz=z+l*(arc*f-0.52*f*f)
+            let k=m.nv
+            m.vertex(ax-v*0.006,ay+u*0.006,az,5.0,tint)
+            m.vertex(ax+v*0.006,ay-u*0.006,az,5.0,tint)
+            m.vertex(px+v*0.006,py-u*0.006,pz,5.0,tint)
+            m.vertex(px-v*0.006,py+u*0.006,pz,5.0,tint)
+            m.quad(k,k+1,k+2,k+3)
+            ax=px
+            ay=py
+            az=pz
+            if i<3 { continue }
+            for side in [-1.0f64,1.0] {
+                let w=side*(0.022+0.14*s(f*3.14159265).pow(0.82))*(0.83+m.rand()*0.26)
+                let dx=0.084*u-v*w
+                let dy=0.084*v+u*w
+                let dz=0.023*m.rand()
+                let base=m.nv
+                for b in 0..3 {
+                    let t=b.to_f64()*0.5
+                    let wi=0.028*(1.14-f*0.38)
+                    let zc=pz+t*dz+0.01*s(3.14159265*t)
+                    for h in [-1.0f64,1.0] {
+                        m.vertex(px+t*dx+h*u*wi,py+t*dy+h*v*wi,zc+h*0.003*side,174.0-4.0*t+(h+1.0)*0.5,tint)
+                    }
+                }
+                m.quad(base,base+1,base+3,base+2)
+                m.quad(base+2,base+3,base+5,base+4)
+            }
+        }
+    }
+}
+fn Mesh.leaf(mut m:Mesh,x:f64,y:f64,z:f64,a:f64,l:f64,sx:f64,sy:f64,species:f64,tint:f64) {
+    let kind=if species>=1.0 {3u64}else{(4.0*species).to_u64()}
+    let tile=kind.to_f64()+4.0*(4.0*m.rand()).floor()
+    let widths=[0.68f64,0.61,0.94,0.30]
+    let w=widths[kind]*(0.78+m.rand()*0.37)
+    let u=l*c(a)
+    let v=l*s(a)
+    let curl=0.04+m.rand()*0.17
+    let twist=(m.rand()-0.5)*0.18
+    let cup=m.rand()*0.15
+    let k=m.nv
+    let close=y<10.0 && x.abs()<5.0
+    for i in 0..3 {
+        for j in 0..3 {
+            if !close && (i==1 || j==1) { continue }
+            let p=(i.to_f64()-1.0)*0.5
+            let q=(j.to_f64()-1.0)*0.5
+            let dx=p*u-q*w*v
+            let dy=p*v+q*w*u
+            let fold=if close { curl*p*p*3.0+twist*p*q+cup*q.abs() }else{m.rand()*0.045}
+            let h=z+clamp((dx*sx+dy*sy)/0.18+0.5)*0.18-0.09+fold*l
+            m.vertex(x+dx,y+dy,h,10.0+tile+16.0*(j+3*i).to_f64(),tint)
+        }
+    }
+    if close {
+        for b in [k,k+1,k+3,k+4] {m.quad(b,b+1,b+4,b+3)}
+    }else{m.quad(k,k+1,k+3,k+2)}
+}

@@ -1,0 +1,134 @@
+namespace winter
+
+// 1 and 2 are geometry buffers. Textures 1/2 are procedural materials,
+// 3 is light-space depth, 4/5 cache the banks and 6/7 include the stream.
+struct Renderer {
+    stage:u32=0
+    offset:u64=0
+    vertices:std.bytes.Bytes
+    indices:std.bytes.Bytes
+    first:u32=0
+    last:u32=0
+    count:u32=0
+    width:u32=0
+    height:u32=0
+}
+fn Renderer.new() -> Renderer {
+    Renderer { vertices:std.bytes.Bytes.new(),indices:std.bytes.Bytes.new() }
+}
+fn Renderer.static_draw(r:Renderer,mut g:web.GpuBuf) {
+    g.indexed(2,0,r.first)
+    g.indexed(2,r.last,r.count-r.last)
+}
+fn attribs(mut g:web.GpuBuf) {
+    g.bind_attrib(1,0,3,20,0)
+    g.bind_attrib(1,1,2,20,12)
+}
+fn upload(mut g:web.GpuBuf,id:u32,src:std.bytes.Bytes,offset:u64) -> u64 {
+    let end=if offset+2097152<src.len(){offset+2097152}else{src.len()}
+    g.update_buffer(id,offset.to_u32(),src.view_range(offset,end))
+    end
+}
+fn Renderer.prepare(mut r:Renderer,mut g:web.GpuBuf) {
+    if r.stage==0 {
+        let m=Mesh.new()
+        scene(mut m)
+        r.first=m.water
+        r.last=m.end_water
+        r.count=m.indices.len().to_u32()/4
+        r.vertices=move m.vertices
+        r.indices=move m.indices
+        g.reserve_buffer(1,r.vertices.len().to_u32(),false)
+        g.reserve_buffer(2,r.indices.len().to_u32(),true)
+        r.stage=1
+    } else if r.stage==1 {
+        r.offset=upload(mut g,1,r.vertices,r.offset)
+        if r.offset==r.vertices.len() {
+            r.vertices=std.bytes.Bytes.new()
+            r.offset=0
+            r.stage=2
+        }
+    } else if r.stage==2 {
+        r.offset=upload(mut g,2,r.indices,r.offset)
+        if r.offset==r.indices.len() {
+            r.indices=std.bytes.Bytes.new()
+            r.stage=3
+        }
+    } else if r.stage==3 {
+        let leaves=atlas()
+        let noise_data=field()
+        g.create_texture_rgba(1,256,256,noise_data.view_of(),true,true)
+        g.mipmaps(1)
+        g.create_texture_rgba(2,512,512,leaves.view_of(),true,false)
+        g.mipmaps(2)
+        g.create_program(1,scene_vert(),scene_frag())
+        g.create_program(2,shadow_vert(),shadow_frag())
+        g.create_frag_program(3,post_frag())
+        r.stage=4
+    } else if r.stage==4 {
+        g.depth_target(1,3,0,2048,2048,true)
+        g.bind_fbo(1)
+        g.viewport(0,0,2048,2048)
+        g.depth_test(true,true)
+        g.use_program(2)
+        g.bind_texture(0,2,"leaves")
+        attribs(mut g)
+        r.static_draw(mut g)
+        g.bind_fbo(0)
+        r.stage=5
+    }
+}
+fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,cam:Camera,ev:web.FrameEvent,dirty:bool,time:f64) {
+    let ratio=ev.dpr.max(1.5).min((1500000.0/(ev.vw*ev.vh)).sqrt())
+    let w=(ratio*ev.vw).round().max(1.0)
+    let h=(ratio*ev.vh).round().max(1.0)
+    let width=w.to_u32()
+    let height=h.to_u32()
+    let resize=r.width!=width || r.height!=height
+    if resize {
+        r.width=width
+        r.height=height
+        g.resize(w.to_f32(),h.to_f32(),1.0)
+        let empty:Vec<u8>=[]
+        for i in 2u32..4u32 {
+            g.create_texture_rgba(2*i,width,height,empty.view_of(),false,false)
+            g.depth_target(i,2*i+1,2*i,width,height,false)
+        }
+    }
+    g.use_program(1)
+    g.bind_texture(0,1,"field")
+    g.bind_texture(1,2,"leaves")
+    g.bind_texture(2,3,"shade")
+    g.bind_texture(3,1,"bank")
+    g.viewport(0,0,width,height)
+    attribs(mut g)
+    if dirty || resize {
+        let a=c(cam.yaw)
+        let b=s(cam.yaw)
+        let cp=c(cam.pitch)
+        let sp=s(cam.pitch)
+        let (x,y,z,dist)=if cam.close {(1.95f64,4.34f64,2.09f64,1.22f64)}else if cam.ice {(-0.95f64,8.77f64,1.38f64,3.18f64)}else{(0.0f64,9.0f64,1.6f64,9.85f64)}
+        let distance=dist/cam.zoom.sqrt()
+        let f=2.0*zoom(1.0,29.0)*cam.zoom.sqrt()*(0.43+w/h*0.47).max(0.84).min(1.15)
+        g.uniform_3f("eye",(x-distance*b*cp).to_f32(),(y-distance*a*cp).to_f32(),(z+distance*sp).to_f32())
+        let matrix:[f32;16]=[a.to_f32(),-b.to_f32(),0.0,0.0,(b*sp).to_f32(),(a*sp).to_f32(),cp.to_f32(),0.0,(b*cp).to_f32(),(a*cp).to_f32(),-sp.to_f32(),0.0,0.0,0.0,0.0,1.0]
+        g.uniform_mat4("view",matrix)
+        g.uniform_2f("scale",(f*h/w).to_f32(),f.to_f32())
+        g.bind_fbo(2)
+        g.depth_test(true,true)
+        g.clear_color(0.79,0.825,0.865,1.0)
+        r.static_draw(mut g)
+    }
+    g.bind_fbo(3)
+    g.blit(2,width,height)
+    g.bind_texture(3,4,"bank")
+    g.depth_test(true,false)
+    g.uniform_1f("time",time.to_f32())
+    g.indexed(2,r.first,r.last-r.first)
+    g.bind_fbo(0)
+    g.depth_test(false,false)
+    g.use_program(3)
+    g.bind_texture(0,6,"colorTex")
+    g.bind_texture(1,7,"depthTex")
+    g.draw_fullscreen()
+}
