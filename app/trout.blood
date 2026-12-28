@@ -132,6 +132,13 @@ fn Skin.finish(mut k:Skin) {
         let b=v.q.unit()
         if a.norm()<0.5 { a=b }
         if b.norm()<0.5 { b=a }
+        // The two corneas face different directions. Keep their analytic
+        // normals instead of flipping the grown eye towards the fish axis.
+        if v.kind==2.0 { continue }
+        // Tube rings in the fish occupy almost the same plane at the
+        // fin root. Their collapsed normals can alternate sign ring by
+        // ring. Start with the radial normal and blend into the muscle.
+        if v.kind==7.0 && v.aux<0.8 && v.hint.norm()>0.5 { a=v.hint.unit() }
         if v.hint.norm()>0.0 {
             if a.dot(v.hint)<0.0 { a=a.mul(-1.0) }
             if b.dot(v.hint)<0.0 { b=b.mul(-1.0) }
@@ -242,7 +249,15 @@ fn husk_at(xf:f64,th:f64)->P3 {
     let rib=0.5+0.5*c(6.2831853*(x-0.045*(1.0-v))/0.037)
     let ribbed=smooth((arc-0.35)/0.35)*(1.0-0.75*smooth((arc-2.65)/0.3))
     lump=lump+cage*ribbed*(0.0135*rib*rib-0.0065)
-    lump=lump-0.010*cage*bell(arc,3.14159,0.18)
+    lump=lump-0.008*cage*bell(arc,3.14159,0.18)
+    // Arched collarbones, the hollow below them, and the edge of the
+    // pectoral muscles break up the otherwise cylindrical upper torso.
+    let collar=0.418+0.041*bell(arc,3.14159,0.39)
+    let front=smooth((arc-1.74)/0.54)
+    lump+=front*(0.011*bell(x,collar,0.013)-0.005*bell(x,collar+0.025,0.016))
+    lump+=bell(arc,2.47,0.40)*0.012*bell(x,0.472,0.046)
+    lump+=0.006*bell(x,0.612,0.117)*bell(arc,3.14,0.094)
+    lump-=0.004*bell(arc,2.65,0.10)*bell(x,0.747,0.094)
     // Vertebrae break the skin from the skull to the tail.
     let knob=0.5+0.5*c(6.2831853*x/0.0385)
     let column=smooth((x-0.24)/0.06)
@@ -261,6 +276,10 @@ fn husk_at(xf:f64,th:f64)->P3 {
     lump=lump+0.0055*bell(ring,1.32,0.27)-0.0095*(1.0-smooth((ring-0.62)/0.5))
     lump=lump+0.0150*bell(ring,1.35,0.42)*smooth((ez+0.002)/0.014)+0.0040*bell(ring,1.45,0.3)
     lump=lump-0.0085*bell(x,0.165,0.022)*bell(arc,1.25,0.32)
+    let lid=smooth((-ez+0.004)/0.019)
+    lump+=lid*(0.0042*bell(ring,1.18,0.21)-0.0034*bell(ring,1.54,0.14))
+    lump+=0.005*bell(x,0.121,0.032)*bell(arc,1.52,0.24)
+    lump-=0.004*bell(x,0.079,0.006)*bell(arc,0.99,0.12)
     lump=lump+0.0050*head*bell(k,0.30,0.16)*(if cs<0.0 {1.0f64}else{0.0})
     let show=if cs>0.0 {1.0}else{1.0-head*smooth((k-0.42)/0.2)}
     let out=p3(0.0,y/(w*w+0.00001),z/(top*top+0.00001)).unit().mul(lump*show)
@@ -299,7 +318,9 @@ fn Skin.body(mut k:Skin) {
             let low=(-c(th)).max(0.0)
             let inner=head*smooth((low-0.44)/0.16)
             let m=husk_at(x,th)
-            let delay=clamp(0.5+0.95*noise(x*11.0,th*1.4)+0.25*noise(x*37.0,th*5.0))
+            // Restrict variation to the radial displacement. Varying the
+            // stretch per vertex used to invert whole rows across the ribs.
+            let delay=0.5+0.15*noise(x*4.5+c(th),s(th)*1.5)
             k.verts.push(Vert {f:trout_at(x,th),m,kind:0.0,aux:inner,a:rig.a,b:rig.b,w:rig.w,delay,tex:p3(x,along,c(th))})
         }
     }
@@ -342,7 +363,7 @@ fn Skin.jaw(mut k:Skin) {
             let cs=c(th)
             let inner=smooth((cs-0.36)/0.18)
             let f=mandible(x,th)
-            k.verts.push(Vert {f,m:chin(x,th),kind:0.0,aux:inner,a:12.0,b:12.0,delay:0.4,tex:p3(x,f.y+0.3,-0.42-0.4*(-cs).max(0.0))})
+            k.verts.push(Vert {f,m:chin(x,th),kind:0.0,aux:inner,a:12.0,b:12.0,delay:0.5,tex:p3(x,f.y+0.3,-0.42-0.4*(-cs).max(0.0))})
         }
     }
     k.lattice(base,58,48,true)
@@ -358,7 +379,7 @@ fn Skin.jaw(mut k:Skin) {
                 let f=p3(x,side*(curve(BX,BW,x)*0.90-tuck),-gape(x)-0.001)
                 let m=p3(xm,side*(curve(MX,MW,xm)*0.90-tuck),-curve(MX,MB,xm))
                 let out=p3(0.0,side,-0.15)
-                k.verts.push(Vert {f,m,hint:out,kind:3.0,aux:v,a:0.0,b:12.0,w:v,delay:0.4,tex:p3(x,v,0.0)})
+                k.verts.push(Vert {f,m,hint:out,kind:3.0,aux:v,a:0.0,b:12.0,w:v,delay:0.5,tex:p3(x,v,0.0)})
             }
         }
         k.lattice(start,18,9,false)
@@ -439,7 +460,7 @@ fn Skin.teeth(mut k:Skin) {
                         let m=cm.add(along.mul(wide*crown*sq*c(a))).add(across.mul(thin*sq*s(a))).add(p3(0.0,0.0,dir*tall*lift))
                         let out=along.mul(c(a)).add(across.mul(s(a))).add(p3(0.0,0.0,if r>4 {dir}else{0.0}))
                         let bone=if lower {12.0f64}else{0.0}
-                        k.verts.push(Vert {f,m,hint:out,kind:4.0,aux:t,a:bone,b:bone,delay:clamp(0.2+0.09*i.to_f64()),tex:p3(run+20.0*jaw.to_f64(),side,t)})
+                        k.verts.push(Vert {f,m,hint:out,kind:4.0,aux:t,a:bone,b:bone,delay:0.5,tex:p3(run+20.0*jaw.to_f64(),side,t)})
                     }
                 }
                 k.lattice(base,7,10,true)
@@ -456,7 +477,7 @@ fn Skin.teeth(mut k:Skin) {
             let f=p3(0.045+0.075*t,0.012*fat*s(a),-gape(0.045+0.075*t)-0.011+0.004*fat*c(a))
             let x=0.082+0.115*t
             let m=p3(x,0.030*fat*s(a),-curve(MX,MB,x)-0.016+0.009*fat*c(a)+dip*fat+0.006*s(t*3.1))
-            k.verts.push(Vert {f,m,hint:p3(0.0,s(a),c(a)),kind:3.0,aux:-1.0,a:12.0,b:12.0,delay:0.3,tex:p3(x,m.y,0.0)})
+            k.verts.push(Vert {f,m,hint:p3(0.0,s(a),c(a)),kind:3.0,aux:-1.0,a:12.0,b:12.0,delay:0.5,tex:p3(x,m.y,0.0)})
         }
     }
     k.lattice(base,16,14,true)
@@ -486,6 +507,28 @@ fn Skin.eyes(mut k:Skin) {
         }
         k.lattice(base,22,32,true)
     }
+}
+
+// Seal a ring with a triangle fan. The centre follows the same bone
+// weights as the rim, including at wrists while the fingers unfurl.
+fn Skin.cap(mut k:Skin,ring:u64,cols:u64,reverse:bool) {
+    let centre=k.verts.len().to_u32()
+    let v=k.verts[ring]
+    v.f=P3 {}
+    v.m=P3 {}
+    v.hint=P3 {}
+    for j in 0..cols {
+        let a=ring+j
+        let b=ring+(j+1)%cols
+        v.f=v.f.add(k.verts[a].f)
+        v.m=v.m.add(k.verts[a].m)
+        k.tris.push(centre)
+        k.tris.push((if reverse {b}else{a}).to_u32())
+        k.tris.push((if reverse {a}else{b}).to_u32())
+    }
+    v.f=v.f.mul(1.0/cols.to_f64())
+    v.m=v.m.mul(1.0/cols.to_f64())
+    k.verts.push(v)
 }
 
 // Unpaired fins are single sheets of rays. On the biped the dorsal becomes a
@@ -538,7 +581,7 @@ fn Skin.tail_fin(mut k:Skin) {
 struct Limb { root:P3,mid:P3,end:P3,seed:P3,dir:P3,across:P3 }
 fn arm_rest(side:f64)->Limb {
     let dir=p3(0.766,side*0.643,0.0)
-    let root=p3(0.445,side*0.142,0.004)
+    let root=p3(0.445,side*0.126,0.004)
     Limb {root,mid:root.add(dir.mul(0.33)),end:root.add(dir.mul(0.67)),seed:p3(0.222,side*0.052,-0.066),dir,across:p3(-0.643,side*0.766,0.0)}
 }
 fn leg_rest(side:f64)->Limb {
@@ -572,10 +615,10 @@ fn digit_len(arm:bool,j:u64)->f64 {
     let hand=[0.115f64,0.188,0.212,0.196,0.150]
     if arm {hand[j]}else{hand[j]*0.72}
 }
-fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64,hold:f64) {
+fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
     let ts=[0.0f64,0.05,0.12,0.20,0.28,0.335,0.42,0.52,0.62,0.665,0.70,0.735,0.765]
-    let wide=[0.050f64,0.052,0.043,0.033,0.028,0.027,0.034,0.027,0.0185,0.0185,0.029,0.040,0.034]
-    let deep=[0.060f64,0.056,0.043,0.034,0.029,0.030,0.033,0.025,0.0155,0.0145,0.0145,0.0125,0.0080]
+    let wide=[0.059f64,0.060,0.045,0.037,0.029,0.030,0.038,0.027,0.0185,0.0185,0.029,0.040,0.034]
+    let deep=[0.066f64,0.062,0.046,0.037,0.029,0.034,0.039,0.025,0.0155,0.0145,0.0145,0.0125,0.0080]
     let ls=[0.0f64,0.08,0.18,0.28,0.36,0.40,0.45,0.53,0.62,0.72,0.79,0.82,0.84]
     let lw=[0.066f64,0.066,0.055,0.042,0.034,0.036,0.034,0.034,0.026,0.0185,0.0205,0.020,0.008]
     let ld=[0.072f64,0.070,0.060,0.046,0.038,0.041,0.040,0.044,0.030,0.0195,0.0250,0.024,0.008]
@@ -591,21 +634,23 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64,hold:f64) {
         let e=dome*(if arm {curve(ts,wide,t)}else{curve(ls,lw,t)})
         let n=dome*(if arm {curve(ts,deep,t)}else{curve(ls,ld,t)})
         // Weights ease across each joint so elbows and knees fold smoothly.
-        let rig=if t<0.10 {Bind {a:hold,b:first.to_f64(),w:smooth((t+0.012)/0.10)}}
-            else if t<0.5*(joint+ankle) {Bind {a:first.to_f64(),b:(first+1).to_f64(),w:smooth((t-joint)/0.07+0.5)}}
+        let rig=if t<0.5*(joint+ankle) {Bind {a:first.to_f64(),b:(first+1).to_f64(),w:smooth((t-joint)/0.07+0.5)}}
             else {Bind {a:(first+1).to_f64(),b:(first+2).to_f64(),w:smooth((t-ankle)/0.05+0.5)}}
         let calf=if arm {0.0}else{0.014*bell(t,0.52,0.07)}
         let cord=0.0030*smooth((t-0.1)/0.1)
         for j in 0..20 {
             let a=j.to_f64()*0.31415927
-            let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)
+            let tendon=0.0035*bell(t,ankle-0.06,0.104)*bell(c(5.0*a+t),1.0,0.4)
+            let cap=0.007*bell(t,joint,0.036)*bell(s(a),if arm {1.0}else{-1.0},0.42)
+            let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)+tendon+cap
             let radial=l.across.mul((e+sinew)*c(a)).add(up.mul((n+sinew)*s(a)+calf))
             let m=l.root.add(l.dir.mul(t)).add(radial)
             let f=l.seed.add(radial.mul(0.09))
-            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.20+0.32*t,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
+            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.5,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
         }
     }
     k.lattice(base,72,20,true)
+    k.cap(base+71*20,20,true)
 }
 fn digit_bone(arm:bool,first:u64,j:u64,part:u64)->f64 { if arm {(first+3+2*j+part).to_f64()}else{(first+2).to_f64()} }
 fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
@@ -629,10 +674,12 @@ fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
                 let radial=across.mul(c(q)).add(up.mul(s(q)))
                 let m=root.add(dir.mul(long*(-0.10+1.10*t))).add(radial.mul(radius)).add(p3(0.0,0.0,hook))
                 let f=l.seed.add(ray.mul(0.04+0.90*t)).add(radial.mul(0.0011*(1.0-t*0.7)))
-                k.verts.push(Vert {f,m,hint:radial,kind:if nail>0.5 {6.0}else{7.0},aux:0.8+0.2*t,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j,1),w:smooth((t-0.45)/0.12+0.5),delay:0.42+0.25*t,tex:p3(0.90+t*0.1,q*0.02+j.to_f64()*0.1,s(q))})
+                k.verts.push(Vert {f,m,hint:radial,kind:if nail>0.5 {6.0}else{7.0},aux:0.8+0.2*t,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j,1),w:smooth((t-0.45)/0.12+0.5),delay:0.5,tex:p3(0.90+t*0.1,q*0.02+j.to_f64()*0.1,s(q))})
             }
         }
         k.lattice(base,26,10,true)
+        k.cap(base,10,false)
+        k.cap(base+25*10,10,true)
     }
     // Fin membrane, later the webbing. Each strip hangs between two digits.
     for j in 0..4 {
@@ -648,7 +695,7 @@ fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
                 let q=digit_root(l,arm,j+1).add(digit_dir(l,arm,j+1).mul(digit_len(arm,j+1)*b*web))
                 let m=p.lerp(q,u)
                 let f=l.seed.add(ray.mul(b))
-                let far=if b*web>0.45 {1u64}else{0u64}
+                let far=if b*web>0.395 {1u64}else{0u64}
                 k.verts.push(Vert {f,m,kind:1.0,aux:b,a:digit_bone(arm,first,j,far),b:digit_bone(arm,first,j+1,far),w:u,delay:0.5,tex:p3(a*13.0,a,if arm {5.0}else{6.0}),hint:p3(0.0,side,0.35)})
             }
         }
@@ -664,10 +711,12 @@ fn Skin.foot(mut k:Skin,l:Limb,first:u64) {
         for j in 0..14 {
             let a=j.to_f64()*0.44879895
             let radial=p3(-(0.024-0.013*t)*round*s(a),(0.018+0.020*t)*round*c(a),0.0)
-            k.verts.push(Vert {f:l.seed,m:at.add(radial),hint:p3(-s(a),c(a),0.0),kind:7.0,aux:0.8,a:(first+2).to_f64(),b:(first+2).to_f64(),delay:0.44,tex:p3(0.9+0.1*t,a*0.03,s(a))})
+            k.verts.push(Vert {f:l.seed,m:at.add(radial),hint:p3(-s(a),c(a),0.0),kind:7.0,aux:0.8,a:(first+2).to_f64(),b:(first+2).to_f64(),delay:0.5,tex:p3(0.9+0.1*t,a*0.03,s(a))})
         }
     }
     k.lattice(base,14,14,true)
+    k.cap(base,14,false)
+    k.cap(base+13*14,14,true)
 }
 
 // Ribbed conduits leave the gills, loop clear of the shoulder and re-enter
@@ -711,9 +760,9 @@ fn creature()->Skin {
         let leg=leg_rest(side)
         let hand=if i==0 {ARM_L}else{ARM_R}
         let foot=if i==0 {LEG_L}else{LEG_R}
-        k.tube(arm,true,hand,3.0)
+        k.tube(arm,true,hand)
         k.digits(arm,side,true,hand)
-        k.tube(leg,false,foot,5.0)
+        k.tube(leg,false,foot)
         k.digits(leg,side,false,foot)
         k.foot(leg,foot)
         k.conduit(side,0)

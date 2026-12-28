@@ -29,6 +29,7 @@ struct State {
     prev:f64=0.0
     // Seconds into the trout's story, or negative before it enters.
     story:f64=-1.0
+    elapsed:f64=0.0
     follow:bool=true
     // Cuts between viewpoints glide from the last one drawn.
     from:View=View {}
@@ -78,6 +79,7 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
         .Trout => {
             if st.offstage() {st.glide=1.0}else{st.glide_from_here()}
             st.cam=Camera {}
+            st.elapsed=0.0
             st.story=0.0
             st.follow=true
             st.animated=true
@@ -87,6 +89,7 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
         .Reset => {
             if st.offstage() {st.glide=1.0}else{st.glide_from_here()}
             st.cam=Camera {}
+            st.elapsed=0.0
             st.story=-1.0
             st.follow=false
             st.hint=true
@@ -154,7 +157,10 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
                 let step=((f.now_ms-st.prev)/1000.0).max(0.0).min(0.08)
                 if animate {
                     st.time+=step
-                    if st.story>=0.0 {st.story+=step}else if st.follow {st.story=0.0}
+                    if st.story>=0.0 {
+                        st.elapsed+=step
+                        st.story=story_clock(st.elapsed)
+                    }else if st.follow {st.story=0.0}
                 }
                 if st.glide<1.0 {st.glide=(st.glide+step/2.4).min(1.0)}
                 st.gloom+=(night-st.gloom).max(-0.7*step).min(0.7*step)

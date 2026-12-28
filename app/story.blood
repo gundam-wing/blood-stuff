@@ -69,21 +69,39 @@ const POOL_Y:f64=6.75
 const LEAP:f64=17.0
 const DROP:f64=26.2
 
+// Remap only the run. Slow slightly at the crest, accelerate into the
+// plunge, then return to real time for the transformation. All events,
+// including the camera and spray, continue to use the same story time.
+fn story_clock(elapsed:f64)->f64 {
+    if elapsed>=12.5 {return elapsed+6.5}
+    curve([0.0f64,2.6,4.25,5.35,6.25,7.1,8.4,9.6,10.6,11.5,12.5,13.5],
+          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,17.0,18.0,19.0,20.0],elapsed)
+}
+
 // Snout position. The body is threaded along the same path behind it.
 const PT:[f64;36]=[-4.0,0.0,2.0,4.0,5.2,5.75,6.2,6.6,7.0,7.8,8.5,8.80,9.02,9.27,9.52,9.74,10.0,10.8,11.5,11.9,12.25,12.6,12.9,13.3,14.0,15.2,16.2,16.7,17.0,17.3,17.65,18.1,18.7,19.5,60.0,61.0]
 const PX:[f64;36]=[1.95,2.05,2.46,2.72,2.93,2.98,2.96,2.92,2.86,2.60,2.46,2.36,2.27,2.17,2.07,1.99,1.93,1.80,1.62,1.36,1.02,0.66,0.42,0.12,-0.30,-0.62,-0.70,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72,-0.72]
 const PY:[f64;36]=[24.0,20.3,18.6,16.9,15.85,15.2,14.55,14.0,13.6,13.05,12.78,12.55,12.30,11.97,11.65,11.42,11.25,11.05,10.75,10.2,9.55,8.95,8.55,8.15,7.6,7.0,6.78,6.75,6.75,6.75,6.75,6.75,6.75,6.75,6.75,6.75]
 const PZ:[f64;36]=[2.90,2.82,2.79,2.755,2.75,2.80,2.58,2.08,1.70,1.66,1.60,1.84,2.10,2.25,2.10,1.80,1.62,1.735,1.80,1.88,1.66,0.95,0.20,-0.34,-0.72,-1.25,-1.10,-0.55,-0.02,0.62,1.14,1.41,1.50,1.51,1.51,1.51]
+fn path_sample(t:f64)->P3 {
+    p3(curve(PT,PX,t),curve(PT,PY,t),curve(PT,PZ,t))
+}
 fn swim(t:f64)->P3 {
-    let bob=0.010*s(t*2.3)*(1.0-ramp(t,16.0,17.0))
-    p3(curve(PT,PX,t),curve(PT,PY,t),curve(PT,PZ,t)+bob)
+    // Smooth acceleration across the keyed path. Small cross-current
+    // corrections are shared by every joint as it reaches this point.
+    let a=path_sample(t-0.115)
+    let b=path_sample(t+0.115)
+    let run=1.0-ramp(t,11.0,13.0)
+    let drift=0.088*s(t*1.28)+0.034*s(t*2.26+0.7)
+    let bob=0.012*s(t*2.3)*(1.0-ramp(t,15.2,16.7))
+    path_sample(t).mul(0.5).add(a.add(b).mul(0.25)).add(p3(drift*run,0.0,bob))
 }
 // Accumulated tail beats and their reach. Bursts at each lip, a slow scull
 // while it holds station, then a convulsion in the air.
 const BT_T:[f64;15]=[-4.0,0.0,4.8,6.6,9.0,11.0,12.2,14.0,16.6,18.0,19.5,22.0,26.0,40.0,70.0]
-const BT_N:[f64;15]=[-8.0,0.0,9.2,12.0,15.6,18.0,22.0,24.6,29.6,35.5,39.0,43.0,47.0,54.0,70.0]
+const BT_N:[f64;15]=[-5.6,0.0,6.65,9.18,12.48,14.85,17.20,18.75,22.5,26.6,29.4,31.0,35.0,42.0,58.0]
 const AM_T:[f64;14]=[-4.0,4.6,5.8,7.0,9.4,11.0,11.7,12.7,13.6,17.0,18.3,19.6,22.0,27.0]
-const AM_V:[f64;14]=[0.95,1.0,0.55,1.1,0.72,0.66,1.45,0.6,1.0,1.75,1.6,1.05,0.7,0.0]
+const AM_V:[f64;14]=[0.85,1.05,0.60,0.94,0.90,0.76,1.12,0.47,0.97,1.35,1.12,0.82,0.52,0.0]
 
 @derive(Copy)
 struct Growth { body:f64=0.0,arms:f64=0.0,legs:f64=0.0,head:f64=0.0,hoses:f64=0.0,dread:f64=0.0 }
@@ -155,15 +173,23 @@ fn perform(t:f64,eye:P3)->Pose {
     }
     let beat=6.2831853*curve(BT_T,BT_N,t)
     let sway=curve(AM_T,AM_V,t)*size
+    // Subcarangiform stroke. The snout countersteers gently while the
+    // wave grows along the peduncle. Reduce effort during each glide.
+    let drive=1.0-0.40*bell(t,3.25,0.58)-0.47*bell(t,7.64,0.42)
+        - 0.42*bell(t,9.43,0.36)-0.52*bell(t,12.54,0.47)
     let bent:[P3;13]=[P3 {};13]
     for k in 0..13 {
         let u=reach[k]
         let tail=line[if k==12 {12}else{k+1}].sub(line[if k==0 {0}else{k-1}]).unit()
-        let up=p3(0.0,0.0,1.0-tail.z.abs()).add(p3(0.0,1.0,0.0).mul(-tail.z))
+        let up=p3(0.0,-tail.z,1.0-tail.z.abs())
         let across=up.cross(tail).unit()
-        bent[k]=line[k].add(across.mul(sway*(0.014-0.034*u+0.092*u*u)*s(beat-5.6*u)))
+        let amplitude=0.008-0.029*u+0.121*u*u
+        let wave=s(beat-5.35*u+0.14*s(beat-5.35*u))
+        bent[k]=line[k].add(across.mul(sway*drive*amplitude*wave))
     }
-    let roll=0.55*bell(t,6.0,0.55)-0.62*bell(t,12.2,0.55)+0.07*s(t*1.1)+1.15*ramp(t,17.0,18.2)*(1.0-ramp(t,19.4,24.6))
+    let roll=0.34*bell(t,6.0,0.65)-0.42*bell(t,12.2,0.62)
+        +0.095*s(t*1.28)+0.046*s(beat-0.7)*drive*sway
+        +1.15*ramp(t,17.0,18.2)*(1.0-ramp(t,19.4,24.6))
     // The upright skeleton, folded at first and hauled straight later.
     let hunch=curve([25.0f64,26.8,28.2,31.0,35.0,36.5,38.4,41.5,43.0],[0.35f64,1.0,1.55,1.25,0.22,0.18,-0.30,-0.18,0.10],t)
     let breath=s(t*1.75)*0.022*(1.0+1.2*ramp(t,27.0,29.0)*(1.0-ramp(t,33.0,37.0)))
@@ -181,9 +207,10 @@ fn perform(t:f64,eye:P3)->Pose {
     let turn:[Quat;12]=[Quat {};12]
     for k in 0..12 {
         let n=k.to_f64()
-        let a=if k==0 {bent[0]}else{bent[k]}
-        let b=bent[k+1]
-        let tail=b.sub(a)
+        let tangent=bent[k+1].sub(bent[k]).unit()
+        let prev=if k==0 {tangent}else{bent[k].sub(bent[k-1]).unit()}
+        let next=if k==11 {tangent}else{bent[k+2].sub(bent[k+1]).unit()}
+        let tail=tangent.mul(0.54).add(prev.add(next).mul(0.23))
         let up=p3(0.0,0.0,1.0-tail.unit().z.abs()).add(p3(0.0,1.0,0.0).mul(-tail.unit().z))
         let fish=frame_of(tail,up).times(spin(p3(1.0,0.0,0.0),roll))
         let curl=(bends[k]+hunch*folds[k])*0.01745329+breath*(if k==3 {1.0f64}else if k==4 {-0.8}else{0.1})
@@ -220,7 +247,7 @@ fn perform(t:f64,eye:P3)->Pose {
     for k in 6..11 {
         spine[k]=spine[k-1].add(turn[k].turn(g_joint[k].sub(g_joint[k-1])).mul(size))
     }
-    p.set(0,joint(0,gh),spine[0],turn[0])
+    p.set(0,joint(0,gb),spine[0],turn[0])
     for k in 1..12 { p.set(k,g_joint[k-1],spine[k-1],turn[k]) }
     p.focus=spine[3]
     p.skull(t,eye,gh,wake,shake)
@@ -231,8 +258,8 @@ fn perform(t:f64,eye:P3)->Pose {
     p
 }
 fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
-    let base=joint(0,gh)
-    let sip=0.10+0.055*s(t*5.2)
+    let base=joint(0,ripen(p.grown.body))
+    let sip=0.075+0.028*s(t*4.8)+0.11*bell(t,8.9,0.45)+0.08*bell(t,11.9,0.5)
     let jaw=curve([15.0f64,16.8,17.5,18.6,20.0,21.4,22.6,24.0,25.6,27.0,28.4,31.0,34.0,37.2,39.2,41.4,43.4,46.0],[0.10f64,0.28,0.66,0.55,0.18,0.52,0.20,0.62,0.86,0.40,0.48,0.24,0.08,0.10,1.02,0.96,0.15,0.13],t)
     jaw=mix(sip,jaw,ramp(t,15.0,16.6))+0.12*shake*twitch(t,71.0)+0.010*s(t*1.75)*wake+0.022*wake*twitch(t*2.2,75.0)*ramp(t,38.5,39.5)*(1.0-ramp(t,41.0,42.0))
     let hinge=HINGE_F.lerp(HINGE_M,gh)
@@ -256,7 +283,10 @@ fn Pose.arm(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) {
     let l=arm_rest(side)
     let first=if side>0.0 {ARM_L}else{ARM_R}
     let id=if side>0.0 {0.0f64}else{11.0}
-    let at=p.at(1,l.seed,joint(0,gb)).lerp(p.at(3,l.root,joint(2,gb)),g)
+    // Track the shoulder through the same rest-space interpolation as
+    // the mesh. Blending two already posed endpoints cuts across the chest.
+    let anchor=l.seed.lerp(l.root,g)
+    let at=p.at(1,anchor,joint(0,gb)).lerp(p.at(3,anchor,joint(2,gb)),g)
     let base=p.turn[1].blend(p.turn[3],g)
     let late=0.35*(if side>0.0 {0.0f64}else{1.0})
     let u=t-late
@@ -342,13 +372,20 @@ fn View.eye(v:View)->P3 {
 }
 fn chase(t:f64)->View {
     let sum=P3 {}
-    for i in 0..13 { sum=sum.add(swim(t-1.25+0.14*i.to_f64())) }
-    let near=sum.mul(1.0/13.0)
+    // A tapered time window keeps the camera behind the snout without
+    // copying every tail correction or snapping as it crosses a lip.
+    if t<15.6 {
+        for i in 0..17 {
+            let u=i.to_f64()-8.0
+            sum=sum.add(swim(t-0.39+0.14*u).mul(9.0-u.abs()))
+        }
+    }
+    let near=sum.mul(1.0/81.0)
     let wait=p3(POOL_X,POOL_Y,curve([13.0f64,17.0,18.6,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[0.15f64,0.30,0.95,1.02,1.00,0.66,0.66,0.98,1.08,1.13],t))
     let at=near.lerp(wait,ramp(t,12.4,15.6))
     let yaw=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.10f64,0.42,0.70,1.02,0.46,0.22,0.16,0.10,-0.16,-0.10,0.10],t)
     let pitch=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.42f64,0.34,0.30,0.26,0.30,0.36,0.26,0.10,0.12,0.16,0.10],t)
-    let dist=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,18.4,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[7.0f64,1.70,1.95,1.45,2.15,2.60,2.30,1.75,1.55,1.95,1.85,1.75,1.70,1.45,1.22],t)
+    let dist=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,18.4,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[7.0f64,1.95,2.04,1.63,2.04,2.55,2.30,1.85,1.68,2.11,1.95,1.85,1.73,1.46,1.22],t)
     View {at,yaw,pitch,dist}
 }
 fn View.toward(a:View,b:View,t:f64)->View {

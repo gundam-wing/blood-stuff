@@ -138,7 +138,7 @@ test "the story starts by itself, replays, and respects reduced motion" {
         let frame="${1000+i*50},0,2,390,844,0"
         let _=notify(mut st,1,1,frame,mut cmds)
     }
-    assert st.story>2.3 && st.story<2.6
+    assert st.story>3.5 && st.story<3.8
     let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
     let _=notify(mut st,1,1,"4000,0,2,390,844,0",mut cmds)
     assert st.story<0.0 && !st.follow
@@ -155,9 +155,105 @@ test "wrists and ankles never thin to a thread while the limbs grow" {
     for v in creature().verts {
         // Forearm, shin and foot must be near the stage the digits start from.
         if v.kind==7.0 && v.aux>0.60 && v.aux<0.81 {
-            assert v.delay>0.36 && v.delay<0.50
+            assert v.delay==0.5
             checked+=1
         }
     }
     assert checked>500
+}
+
+test "run accelerates without a jump in the camera or the clock" {
+    let prev=0.0
+    let speed=story_clock(0.01)*100.0
+    let eye=chase(0.0).eye()
+    for i in 1..1201 {
+        let t=story_clock(i.to_f64()*0.01)
+        let rate=(t-prev)*100.0
+        assert rate>0.88 && rate<2.1
+        assert (rate-speed).abs()<0.035
+        let next=chase(t).eye()
+        assert next.sub(eye).norm()<0.085
+        eye=next
+        prev=t
+        speed=rate
+    }
+    assert (story_clock(10.6)-LEAP).abs()<0.001
+    assert (story_clock(20.0)-26.5).abs()<0.001
+}
+
+// Evaluate the uploaded bone translations as the vertex shader does.
+fn attached(p:Pose,bone:u64,at:P3)->P3 {
+    let i=8*bone
+    let shift=p3(p.bones[i].to_f64(),p.bones[i+1].to_f64(),p.bones[i+2].to_f64())
+    p.turn[bone].turn(at).mul(p.size).add(shift)
+}
+test "jaw, neck, wrists and ankles remain joined throughout growth" {
+    for i in 0..261 {
+        let t=20.0+i.to_f64()*0.05
+        let p=perform(t,chase(t).eye())
+        let neck=joint(0,ripen(p.grown.body))
+        let hinge=HINGE_F.lerp(HINGE_M,ripen(p.grown.head))
+        assert attached(p,0,neck).sub(attached(p,1,neck)).norm()<0.00001
+        assert attached(p,0,hinge).sub(attached(p,JAW,hinge)).norm()<0.00001
+        for base in [ARM_L,ARM_R,LEG_L,LEG_R] {
+            let side=if base==ARM_L || base==LEG_L {1.0f64}else{-1.0}
+            let arm=base<LEG_L
+            let l=if arm {arm_rest(side)}else{leg_rest(side)}
+            let g=ripen(if arm {p.grown.arms}else{p.grown.legs})
+            let mid=l.seed.lerp(l.mid,g)
+            let end=l.seed.lerp(l.end,g)
+            assert attached(p,base,mid).sub(attached(p,base+1,mid)).norm()<0.00001
+            assert attached(p,base+1,end).sub(attached(p,base+2,end)).norm()<0.00001
+            if arm {
+                for j in 0..5 {
+                    let root=l.seed.lerp(digit_root(l,true,j),g)
+                    assert attached(p,base+2,root).sub(attached(p,base+3+j*2,root)).norm()<0.00001
+                }
+            }
+        }
+    }
+}
+
+test "skin rows stay ordered and the belly seam coincides during the neck stretch" {
+    let k=creature()
+    for i in 0..23 {
+        let g=growth(20.0+0.5*i.to_f64())
+        let last=-1.0
+        for r in 0..BODY_ROWS {
+            let a=k.verts[r*BODY_COLS+48]
+            let b=k.verts[r*BODY_COLS+49]
+            let change=ripen(mix(g.head,g.body,ramp(a.f.x,0.145,0.21)))
+            let point=a.f.lerp(a.m,change)
+            assert point.x>last
+            assert point.sub(b.f.lerp(b.m,change)).norm()<0.000001
+            assert a.delay==b.delay
+            last=point.x
+        }
+    }
+}
+
+test "narrow framing opens for the arms and restores the original lens" {
+    let original=lensing(Shot {},414.0,800.0)
+    let spread=lensing(Shot {story:25.0},414.0,800.0)
+    let close=lensing(Shot {story:42.0},414.0,800.0)
+    assert spread.sx<original.sx*0.80
+    assert close.sx==original.sx
+    let wide=lensing(Shot {},1200.0,800.0)
+    assert lensing(Shot {story:25.0},1200.0,800.0).sx==wide.sx
+}
+test "pausing and replaying reset neither the river nor the pose unexpectedly" {
+    let st=State {renderer:Renderer.new()}
+    st.renderer.stage=6
+    let cmds=web.Cmds.new<Msg>()
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"1000,0,2,390,844,0",mut cmds)
+    let _=notify(mut st,1,1,"1060,0,2,390,844,0",mut cmds)
+    let paused=st.story
+    let river=st.time
+    assert paused>0.0
+    let _=on(mut st,.Play,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"1160,0,2,390,844,0",mut cmds)
+    assert st.story==paused && st.time==river
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    assert st.story==0.0 && st.elapsed==0.0 && st.time==river
 }
