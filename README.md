@@ -27,7 +27,7 @@ The shell script embeds the GLSL in app/shaders.blood. Edit the files in shaders
 One zero-import WASM instance owns the app. A generic host in app/host.blood opens the Blood island and exports mount, event, notify, flush and close. The JavaScript runtime calls these exports and reads command batches from linear memory. No scene objects or camera calculations are implemented in JavaScript.
 
 - app/main.blood generates the gorge and vegetation. app/mesh.blood writes XYZ, material tag and tint as five float32 values per vertex and uint32 triangle indices. app/foliage.blood rasterizes 16 leaf variants and creates a wrapped noise field.
-- app/ui.blood owns the DOM view, two-finger tracking, camera, motion preference and animation scheduling. The leaf button focuses on the east bank. Still shows the earlier offline render.
+- app/ui.blood owns the DOM view, two-finger tracking, camera, motion preference and animation scheduling. The leaf button focuses on the east bank. app/title.blood draws the two-line title in SVG. The scene opens directly in WebGL 2 with pause and replay controls.
 - app/render.blood uploads buffers in 2 MiB chunks and records shadow, forest, water and post-processing passes. The cached forest color and depth are reused between camera changes. The water is procedurally animated. Geometry generation runs in WASM on the browser main thread during startup.
 - HTML provides the static shell and CSS. GLSL runs on the GPU. The only scripts loaded are the two browser adapters.
 
@@ -51,7 +51,7 @@ The camera moves for most of the sequence, so the forest is redrawn on those fra
 
 ### Frozen ledges and current
 
-Tap the snowflake in Live 3D to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view. Still preserves the earlier offline render for comparison.
+Tap the snowflake to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view.
 
 The old cliff used repeated nine-sided solids and left little room for an undercut. In app/shale.blood each bank now follows 21 beds sampled along the gorge. Shared cross sections locate the fractured rim, thin detached sheets and six clusters of drip ice. The shader uses each icicle's radial direction and height to approximate transmission, highlights and fluting against the cached bank color.
 
