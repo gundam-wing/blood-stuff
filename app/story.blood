@@ -72,11 +72,13 @@ const DROP:f64=26.2
 // Retiming controls the camera, lighting and transformation. All physical
 // movement and water contact use unscaled playback seconds.
 const BREACH_SECONDS:f64=7.04
-const RUN_GAIN:f64=10.5
+// Carry the breach straight into the first shudder. Ease back to 1:1
+// before the limbs unfold, keeping the landing and idle time in sync.
+const RUN_GAIN:f64=11.95
 fn story_clock(elapsed:f64)->f64 {
-    if elapsed>=10.0 {return elapsed+RUN_GAIN}
-    curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.76,9.0,10.0,11.0],
-          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,18.1,19.5,20.5,21.5],elapsed)
+    if elapsed>=9.25 {return elapsed+RUN_GAIN}
+    curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.68,8.15,8.52,8.85,9.25,10.25],
+          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,18.4,19.6,20.36,20.8,21.2,22.2],elapsed)
 }
 
 @derive(Copy)

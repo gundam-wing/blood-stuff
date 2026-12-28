@@ -236,7 +236,18 @@ test "run accelerates without a jump in the camera or the clock" {
         speed=rate
     }
     assert (story_clock(7.04)-LEAP).abs()<0.001
-    assert (story_clock(20.0)-30.5).abs()<0.001
+    assert (story_clock(20.0)-31.95).abs()<0.001
+}
+
+test "the breach settles briefly and the change starts after the spray clears" {
+    let m=simulate()
+    let rise=m.events[2].sec
+    assert growth(story_clock(m.apex)).body==0.0
+    assert growth(story_clock(m.apex+1.0)).body==0.0
+    assert growth(story_clock(m.apex+1.2)).body>0.0
+    assert growth(story_clock(rise+SPRAY_LIFE)).body==0.0
+    assert runoff(story_clock(m.apex+1.0))==0.0
+    assert (story_clock(10.25)-story_clock(9.25)-1.0).abs()<0.00001
 }
 
 // Evaluate the uploaded bone translations as the vertex shader does.
@@ -248,7 +259,7 @@ fn attached(p:Pose,bone:u64,at:P3)->P3 {
 test "jaw, neck, wrists and ankles remain joined throughout growth" {
     let motion=simulate()
     for i in 0..271 {
-        let sec=9.5+i.to_f64()*0.05
+        let sec=8.5+i.to_f64()*0.05
         let p=motion.perform(sec,motion.chase(sec).eye())
         let neck=joint(0,ripen(p.grown.body))
         let hinge=HINGE_F.lerp(HINGE_M,ripen(p.grown.head))
