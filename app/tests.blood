@@ -288,3 +288,35 @@ test "heart phase travels forward continuously through the change and the idle p
         last=phase
     }
 }
+
+test "arm weights transition gradually at elbows and wrists" {
+    for base in [ARM_L,ARM_R] {
+        for pivot in [0.33f64,0.67] {
+            let bone=if pivot<0.5 {base}else{base+1}
+            let previous=0.0
+            for i in 0..141 {
+                let bind=limb_bind(pivot+(i.to_f64()-70.0)*0.001,true,base)
+                assert bind.a==bone.to_f64() && bind.b==bind.a+1.0
+                assert bind.w>=previous && bind.w-previous<0.018
+                if i==70 {assert (bind.w-0.5).abs()<0.00001}
+                previous=bind.w
+            }
+            assert previous==1.0
+        }
+    }
+}
+
+test "arm filter softens the high frequency part of the transformation" {
+    let raw=0.0
+    let filtered=0.0
+    for i in 0..420 {
+        let t=22.0+i.to_f64()/60.0
+        for id in [31.0f64,33.0,35.0,37.0,42.0,44.0,46.0,48.0] {
+            let diff=twitch(t-0.016,id)-2.0*twitch(t,id)+twitch(t+0.016,id)
+            let soft=arm_twitch(t-0.016,id)-2.0*arm_twitch(t,id)+arm_twitch(t+0.016,id)
+            raw+=diff*diff
+            filtered+=soft*soft
+        }
+    }
+    assert filtered>0.0 && filtered<raw
+}

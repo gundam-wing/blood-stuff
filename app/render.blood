@@ -153,6 +153,7 @@ fn trout_attribs(mut g:web.GpuBuf) {
 }
 fn Pose.send(p:Pose,mut g:web.GpuBuf,time:f64) {
     let q=p.grown
+    g.uniform_1f("heart",p.beat_phase.to_f32())
     g.uniform_4fv("bones",p.bones)
     g.uniform_4f("grown",q.body.to_f32(),q.arms.to_f32(),q.legs.to_f32(),q.head.to_f32())
     g.uniform_2f("nerve",q.hoses.to_f32(),(4.0*q.body*(1.0-q.body)).to_f32())
@@ -176,7 +177,6 @@ fn Renderer.cast(r:Renderer,mut g:web.GpuBuf,p:Pose,l:Lensing,time:f64) {
     g.depth_test(true,true)
     g.clear_color(0.0,0.0,0.0,0.0)
     g.use_program(4)
-    g.uniform_1f("heart",p.beat_phase.to_f32())
     g.bind_texture(0,1,"field")
     g.bind_texture(1,3,"shade")
     g.bind_texture(2,10,"self")

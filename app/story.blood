@@ -288,6 +288,11 @@ fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
         p.set(EYE+i,at,world,q.times(lost.blend(aimed,ramp(t,31.0+0.7*side,33.4+0.7*side))))
     }
 }
+// A short symmetric filter takes the edge off the involuntary motion
+// without adding lag to the keyed reaches or disturbing the fin strokes.
+fn arm_twitch(t:f64,id:f64)->f64 {
+    0.50*twitch(t,id)+0.25*(twitch(t-0.065,id)+twitch(t+0.065,id))
+}
 fn Pose.arm(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) {
     let l=arm_rest(side)
     let first=if side>0.0 {ARM_L}else{ARM_R}
@@ -302,15 +307,15 @@ fn Pose.arm(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) {
     let drop=curve([22.0f64,24.0,25.8,27.0,29.0,32.0,36.0,38.4,40.0,42.0,44.0],[0.0f64,-0.62,-0.30,-0.10,0.42,0.40,0.56,0.50,-0.02,0.10,0.58],u)
     let swing=curve([22.0f64,24.0,25.8,27.2,29.0,32.0,36.0,39.0,41.0,44.0],[0.0f64,-0.35,0.50,1.05,0.90,0.72,0.16,-0.12,-0.10,0.16],u)
     let flex=curve([22.0f64,23.6,25.4,27.2,29.0,32.0,36.0,39.2,41.2,44.0],[0.0f64,1.45,1.05,0.35,0.55,0.80,0.36,0.78,0.70,0.38],u)
-    let upper=base.times(spin(p3(0.0,1.0,0.0),g*(swing+shake*0.9*twitch(t,id+31.0)+0.025*s(t*0.9+id))))
-        .times(spin(p3(0.0,0.0,1.0),-side*g*(drop+shake*0.7*twitch(t,id+33.0)+0.018*s(t*1.75))))
+    let upper=base.times(spin(p3(0.0,1.0,0.0),g*(swing+shake*0.9*arm_twitch(t,id+31.0)+0.025*s(t*0.9+id))))
+        .times(spin(p3(0.0,0.0,1.0),-side*g*(drop+shake*0.7*arm_twitch(t,id+33.0)+0.018*s(t*1.75))))
     let hinge=l.across.mul(side)
-    let fore=upper.times(spin(l.dir,side*g*0.55)).times(spin(hinge,g*(flex+shake*0.8*twitch(t,id+35.0)).max(0.04)))
+    let fore=upper.times(spin(l.dir,side*g*0.55)).times(spin(hinge,g*(flex+shake*0.8*arm_twitch(t,id+35.0)).max(0.04)))
     // As a fin it sculls and flares. As a hand it hangs from the wrist.
     let flare=0.20+0.26*s(beat*0.5+0.8*side)+0.65*bell(t,10.4,1.1)+0.5*bell(t,18.2,1.0)-0.55*bell(t,12.3,0.6)
     let fin=spin(p3(0.75,0.0,-0.6),-side*flare).times(spin(p3(0.0,1.0,0.0),0.16*s(beat*0.5)))
     let limp=curve([24.0f64,26.0,28.0,32.0,36.0,39.0,41.0,44.0],[0.9f64,-0.4,-0.7,0.35,0.42,-0.55,-0.45,0.40],u)
-    let palm=fore.times(fin.blend(spin(hinge,limp+shake*twitch(t,id+37.0)),g))
+    let palm=fore.times(fin.blend(spin(hinge,limp+shake*arm_twitch(t,id+37.0)),g))
     let elbow=at.add(upper.turn(l.mid.sub(l.root)).mul(g*p.size))
     let wrist=elbow.add(fore.turn(l.end.sub(l.mid)).mul(g*p.size))
     p.set(first,l.seed.lerp(l.root,g),at,upper)

@@ -98,45 +98,18 @@ Coat trout(vec3 t,float v,float headed){
  o.color=c;
  return o;
 }
-// Two pressure peaks travel from the sternum to the hands and feet.
-// The vessels stay fixed in the rest mesh while swelling under the skin.
+#include "vessels.glsl"
 void pulse(inout Coat o,float k){
- vec3 p=rest;
- float side=sign(p.y);
- bool limb=kind==7;
- float x=limb?aux:p.x;
- float travel=limb?.11+.28*x:abs(x-.48)*.47;
- float phase=fract(heart-travel-.017*side+.08);
- float beat=exp(-pow(abs(phase-.22)/.095,2.))+.38*exp(-pow(abs(phase-.43)/.081,2.));
- float onset=smoothstep(.27,.81,k);
- float y=abs(p.y);
- float reach;
- float drift=.0035*sin(57.*x+side)+.0015*sin(147.*x-2.*side);
- if(limb){
-  // Lateral distance from the long axis of the upper arm or thigh.
-  y-=arm>.5?.126+.643*x:.060+.083*x;
-  y-=.009*sin(x*16.+side)+drift;
-  reach=smoothstep(.01,.085,x)*(1.-smoothstep(.56,.69,x));
- }else{
-  float collar=smoothstep(.28,.49,x)*(1.-smoothstep(.50,.77,x));
-  y-=.026+.041*collar+.008*sin(24.*x+side)+drift;
-  reach=smoothstep(.21,.32,x)*(1.-smoothstep(.71,.84,x));
- }
- float visible=onset*reach*(1.-smoothstep(.005,.048,p.z));
- float radius=mix(.0033,.0068,beat)*(limb?.88:1.);
- float phaseY=fract(5.6*x+.17*side);
- float twig=abs(y-(phaseY-.52)*.083);
- float branch=smoothstep(.12,.48,phaseY)*(1.-smoothstep(.64,.97,phaseY));
- float before=abs(y);
- float dist=min(before,twig*1.8+.0038*(1.-branch));
- float pixel=clamp(fwidth(y)*.55,.00025,.005);
- float cord=(1.-smoothstep(radius*.35,radius+pixel,dist))*visible;
- float blush=visible*(1.-smoothstep(.001,.014+beat*.008,dist));
- vec3 vein=mix(paint(.126,.144,.172),paint(.405,.067,.091),beat);
- o.color=mix(o.color,paint(.47,.105,.116),blush*(.08+.33*beat));
- o.color=mix(o.color,vein,cord*(.60+.26*beat));
- o.rough=mix(o.rough,.245,cord);
- o.height=visible*(.0015+.0039*beat)*exp(-pow(dist/(radius+pixel),2.));
+ Vessel v=vesselAt(rest,aux,k,kind==7,arm>.5);
+ float pixel=clamp(fwidth(v.offset)*.55,.00025,.005);
+ float ridge=vesselRelief(v,pixel);
+ // Retain the underlying mottling. Only a slight cool tint follows the
+ // pressure wave; its shape is carried by displacement and the wet film.
+ float base=vesselRelief(v,pixel+.0045);
+ float fold=max(0.,base-ridge);
+ o.color*=mix(vec3(1.),vec3(.59,.73,.76),ridge)*(1.-.56*fold);
+ o.rough=mix(o.rough,.276,.58*ridge);
+ o.height=(ridge-.18*fold)*(.0022+.0049*v.beat);
 }
 
 // Skin is sampled in the grown rest shape, so marks follow the bones.
@@ -178,8 +151,7 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  float twigs=(1.-smoothstep(.005,.025+width,abs(capillary)))*(1.-smoothstep(.04,.22,abs(vessel)));
  float veins=(.50*stem+.29*twigs)*(1.-smoothstep(.08,.245,width))*(1.-.76*mantle);
  veins*=.28+.72*smoothstep(-.4,.24,n(q*1.35+.3));
- c=mix(c,paint(.145,.087,.14),veins*.68);
- c=mix(c,blood,.26*(1.-smoothstep(.04,.16,abs(vessel)))*(1.-mantle));
+ c*=mix(vec3(1.),vec3(.58,.72,.76),veins);
  // Staggered, chipped scales. Filter the grooves as they go subpixel.
  vec2 cells=vec2(t.x*85.,t.y*75.)+warp*.44;
  float blur=max(length(dFdx(cells)),length(dFdy(cells)));

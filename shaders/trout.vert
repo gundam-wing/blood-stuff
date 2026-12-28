@@ -13,7 +13,8 @@ uniform vec2 nerve;
 uniform vec3 eye,focus;
 uniform mat4 view;
 uniform vec2 scale,slant;
-uniform float time,size;
+uniform float time,size,heart;
+#include "vessels.glsl"
 out vec3 world,normal,axis,skin,selfCoord,sunCoord;
 out float change,aux;
 flat out float arm;
@@ -38,6 +39,13 @@ void main(){
  // Slow lumps travel under the skin while it is between shapes.
  float turning=change*(1.-change)*4.;
  if(kind==0||kind==7){
+  // Lift the actual surface in all three passes, including self-shadow.
+  // Broaden the base to span adjacent vertices. The fragment shader
+  // preserves the finer contour where the mesh is coarser than a vein.
+  if(change>.27){
+   Vessel v=vesselAt(huskAt,aux,change,kind==7,arm>.5);
+   p+=n*vesselRelief(v,.0035)*(.0012+.0023*v.beat);
+  }
   float phase=dot(huskAt,vec3(29.,19.,23.))+rig.w*4.;
   float roam=sin(phase-time*2.3)*sin(dot(huskAt,vec3(14.,-23.,27.))+time*1.8);
   p+=n*((turning*.005+nerve.y*.001)*roam*smoothstep(.17,.29,huskAt.x)*(1.-smoothstep(.62,.80,aux)))*(1.-clamp(aux,0.,1.)*float(kind==0));

@@ -615,10 +615,24 @@ fn digit_len(arm:bool,j:u64)->f64 {
     let hand=[0.115f64,0.188,0.212,0.196,0.150]
     if arm {hand[j]}else{hand[j]*0.72}
 }
+// Spread rotation across several rings on either side of the pivot.
+// The narrower wrist blend ends before the finger roots.
+fn limb_bind(t:f64,arm:bool,first:u64)->Bind {
+    let joint=if arm {0.33f64}else{0.40}
+    let end=if arm {0.67f64}else{0.80}
+    let base=first.to_f64()
+    if t<0.5*(joint+end) {
+        let span=if arm {0.124f64}else{0.070}
+        Bind {a:base,b:base+1.0,w:smooth((t-joint)/span+0.5)}
+    }else{
+        let span=if arm {0.084f64}else{0.050}
+        Bind {a:base+1.0,b:base+2.0,w:smooth((t-end)/span+0.5)}
+    }
+}
 fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
     let ts=[0.0f64,0.05,0.12,0.20,0.28,0.335,0.42,0.52,0.62,0.665,0.70,0.735,0.765]
-    let wide=[0.059f64,0.060,0.045,0.037,0.029,0.030,0.038,0.027,0.0185,0.0185,0.029,0.040,0.034]
-    let deep=[0.066f64,0.062,0.046,0.037,0.029,0.034,0.039,0.025,0.0155,0.0145,0.0145,0.0125,0.0080]
+    let wide=[0.059f64,0.058,0.048,0.038,0.032,0.033,0.036,0.028,0.020,0.020,0.029,0.040,0.034]
+    let deep=[0.065f64,0.061,0.049,0.038,0.032,0.035,0.038,0.027,0.0180,0.0160,0.0145,0.0125,0.0080]
     let ls=[0.0f64,0.08,0.18,0.28,0.36,0.40,0.45,0.53,0.62,0.72,0.79,0.82,0.84]
     let lw=[0.066f64,0.066,0.055,0.042,0.034,0.036,0.034,0.034,0.026,0.0185,0.0205,0.020,0.008]
     let ld=[0.072f64,0.070,0.060,0.046,0.038,0.041,0.040,0.044,0.030,0.0195,0.0250,0.024,0.008]
@@ -627,21 +641,22 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
     let ankle=if arm {0.67}else{0.80}
     let base=k.verts.len()
     let up=p3(0.0,0.0,1.0)
-    for r in 0..72 {
+    let rows=if arm {121u64}else{72}
+    let cols=if arm {36u64}else{20}
+    for r in 0..rows {
         // A rounded cap buries the open end in the body.
-        let t=(long+0.05)*r.to_f64()/71.0-0.05
+        let t=(long+0.05)*r.to_f64()/(rows-1).to_f64()-0.05
         let dome=if t<0.0 {(1.0-t*t/0.0025).max(0.0).sqrt()}else{1.0}
         let e=dome*(if arm {curve(ts,wide,t)}else{curve(ls,lw,t)})
         let n=dome*(if arm {curve(ts,deep,t)}else{curve(ls,ld,t)})
-        // Weights ease across each joint so elbows and knees fold smoothly.
-        let rig=if t<0.5*(joint+ankle) {Bind {a:first.to_f64(),b:(first+1).to_f64(),w:smooth((t-joint)/0.07+0.5)}}
-            else {Bind {a:(first+1).to_f64(),b:(first+2).to_f64(),w:smooth((t-ankle)/0.05+0.5)}}
+        let rig=limb_bind(t,arm,first)
         let calf=if arm {0.0}else{0.014*bell(t,0.52,0.07)}
         let cord=0.0030*smooth((t-0.1)/0.1)
-        for j in 0..20 {
-            let a=j.to_f64()*0.31415927
+        for j in 0..cols {
+            let a=j.to_f64()*6.28318530718/cols.to_f64()
             let tendon=0.0035*bell(t,ankle-0.06,0.104)*bell(c(5.0*a+t),1.0,0.4)
-            let cap=0.007*bell(t,joint,0.036)*bell(s(a),if arm {1.0}else{-1.0},0.42)
+            let cap=if arm {0.0045*bell(t,joint,0.048)*bell(s(a),1.0,0.52)}
+                else {0.007*bell(t,joint,0.036)*bell(s(a),-1.0,0.42)}
             let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)+tendon+cap
             let radial=l.across.mul((e+sinew)*c(a)).add(up.mul((n+sinew)*s(a)+calf))
             let m=l.root.add(l.dir.mul(t)).add(radial)
@@ -649,8 +664,8 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
             k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.5,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
         }
     }
-    k.lattice(base,72,20,true)
-    k.cap(base+71*20,20,true)
+    k.lattice(base,rows,cols,true)
+    k.cap(base+(rows-1)*cols,cols,true)
 }
 fn digit_bone(arm:bool,first:u64,j:u64,part:u64)->f64 { if arm {(first+3+2*j+part).to_f64()}else{(first+2).to_f64()} }
 fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
