@@ -49,6 +49,19 @@ A brown trout enters upstream, leaps once in the middle pool, runs both falls an
 
 The camera moves for most of the sequence, so the forest is redrawn on those frames. The moving swim shot uses a limit of 825,000 pixels, increasing to 1.5 million during the dive for the close shots. The camera widens on narrow screens while the arms unfold.
 
+### Teeth and wet skin
+
+The enamel used to sample a single value around each ring of the tooth mesh. Rotating the view exposed horizontal bands. Each of the 36 crowns now has a signed identity, coordinates across its face and a separate height from gum to tip. The tooth shader uses those coordinates for fine lengthwise marks, translucent edges and darker, warmer necks. The cutting surfaces close with triangle fans. Thin strands of saliva share the upper and lower jaw transforms.
+
+The skin shader puts the rivulets and beads in the grown mesh's rest space. Film coverage darkens the underlying pigment and changes the width and intensity of the reflected light. A surface gradient gives the beads relief while two elongated reflections make them visible as the creature moves. These are real-time lighting approximations using the existing noise texture. No extra texture upload or rendering pass is required.
+
+#### Reading behind the look
+
+- [Kätsyri et al., 2015](https://www.frontiersin.org/journals/psychology/articles/10.3389/fpsyg.2015.00390/full) review the evidence for perceptual mismatch as one route to eeriness. The design uses worn human teeth and a fixed stare inside a fish skull.
+- [Filament material model](https://google.github.io/filament/main/filament.html) describes a smooth dielectric coat over a rougher substrate. Here the coat breaks into wet patches across the ribs, shoulders and face.
+- [GPU Gems 3, chapter 14](https://developer.nvidia.com/gpugems/gpugems3/part-iii-rendering/chapter-14-advanced-techniques-realistic-real-time-skin) separates surface reflections from light scattered in tissue. This shader approximates tissue scattering with soft, warm light around the transition into shadow.
+- [Physically Based Rendering, section 9.6](https://www.pbr-book.org/4ed/Reflection_Models/Roughness_Using_Microfacet_Theory) explains how small-scale roughness affects the spread of highlights. [Walter et al., 2007](https://doi.org/10.2312/EGWR/EGSR07/195-206) cover reflection and transmission at rough interfaces.
+
 ### Woodland
 
 app/woodland.blood plants trees on both banks. Each trunk samples the bank edge across the width of its flared base. Beside the upper falls, where the river can overtop the soil, the roots also clear the water mesh. The fork in front of the pool grows from the east bank below the opening camera. The far stand starts beyond the end of the stream on the ridge in app/main.blood.

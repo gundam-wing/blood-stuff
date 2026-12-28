@@ -36,10 +36,10 @@ vec2 spots(vec2 q,float cell,float chance,vec2 size){
  }
  return best;
 }
-struct Coat{vec3 color;vec2 bump;float rough,metal,wet,height;};
+struct Coat{vec3 color;vec2 bump;float rough,metal,wet,height,glint;};
 Coat trout(vec3 t,float v,float headed){
  Coat o;
- o.height=0.;
+ o.height=0.;o.glint=0.;
  float x=t.x,arc=abs(t.y);
  vec2 q=vec2(x,t.y);
  vec2 flank=vec2(x,arc+step(t.y,0.)*3.7);
@@ -122,8 +122,13 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  vec2 veinUV=q+.048*warp;
  float marbling=n(veinUV*1.66)+.54*n(q*4.8)+.23*n(q*12.);
  float pore=n(q*23.)+.45*n(q*50.);
- float mottled=smoothstep(-.33,.34,marbling);
  float head=limb?0.:1.-smoothstep(.21,.32,p.x);
+ // Resolve the muzzle front-on, where a flank projection stretches.
+ vec2 muzzle=vec2(p.y+.19*p.x,p.z-.24*p.x);
+ float mottling=n(muzzle*3.1)+.56*n(muzzle*8.4)+.28*n(muzzle*21.);
+ marbling=mix(marbling,mottling,head*.68);
+ float mottled=smoothstep(-.33,.34,marbling);
+ pore=mix(pore,n(muzzle*19.3)+.49*n(muzzle*51.2),head*.69);
  float back=smoothstep(.16,.88,v+.32*marbling);
  float rib=limb?0.:smoothstep(.435,.53,p.x)*(1.-smoothstep(.69,.775,p.x));
  float joint=limb?max(exp(-abs(aux-.36)*26.),exp(-abs(aux-.69)*37.)):0.;
@@ -161,7 +166,7 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  vec3 each=hash(floor(cells)+8.);
  float arc=length((f+vec2(.21,0.))*vec2(.89,1.13));
  float groove=smoothstep(.43,.64,arc);
- float plates=detail*(.28+.72*mantle)*smoothstep(-.40,-.06,marbling+.35*each.y);
+ float plates=detail*(.15+.61*mantle)*smoothstep(-.40,-.06,marbling+.35*each.y);
  c*=1.+plates*(.30*each.x-.46*groove+.1);
  vec2 bumps=plates*vec2(.61,.44)*f;
  // A hollow under each rib; creases follow the throat, lids and jaw.
@@ -178,14 +183,47 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c=mix(c,paint(.128,.049,.058),socket*.74);
  c*=1.-.31*exp(-abs(p.x-.079)*240.-abs(p.z-.04)*110.)*head;
  c=mix(c,paint(.073,.094,.085)*(1.+.49*pore),.49*back);
+ // Mucus runs along the relaxed long axis of each limb. The film
+ // stays attached to the moving skin, even between bone transforms.
+ float down=limb?aux:p.x;
+ float lateral=p.y;
+ if(limb)lateral-=sign(p.y)*(arm>.5?.126+.643*down:.060+.083*down);
+ vec2 filmUV=mix(vec2(lateral+.28*p.z,down+.14*p.z),vec2(p.y+.25*p.x,-p.z+.12*p.x),head);
+ filmUV.x+=.006*n(filmUV*vec2(2.9,1.3))+.0016*n(q*4.7);
+ filmUV.x+=head*(.006*n(muzzle*2.25)+.004*mottling);
+ float flow=n(filmUV*vec2(6.3,.63))+.27*n(filmUV*vec2(14.3,1.3));
+ float streak=smoothstep(.145,.38,flow+.23*marbling+.065*head*pore);
+ float pool=smoothstep(.06,.42,.73*marbling+.4*flow+.28*mouth+.25*socket-.16*channel*rib);
+ // Scattered convex droplets with a soft meniscus. One random centre
+ // inside each cell leaves a margin at the boundary with no wrap seam.
+ vec2 grid=filmUV*vec2(52.,38.)+.42*warp;
+ vec3 drop=hash(floor(grid)+.42);
+ vec2 local=fract(grid)-.5-.53*(drop.xy-.5);
+ local.y*=.89+.29*drop.x;
+ float d=length(local)/(.068+.14*drop.z);
+ float aa=min(.78,length(fwidth(grid))*3.);
+ float bead=(1.-smoothstep(.22,1.02+aa,d))*smoothstep(.43,.79,drop.y)*(1.-smoothstep(.33,.72,aa));
+ vec2 glintUV=local/(.068+.14*drop.z);
+ float pin=length(glintUV-vec2(.28,-.31));
+ float lens=(1.-smoothstep(.09,.36+.33*aa,pin))*smoothstep(.39,.77,drop.y);
+ float glaze=smoothstep(.19,.44,flow+.15*pore);
+ o.glint=k*(lens*(1.-smoothstep(.35,.74,aa))+.11*glaze);
+ float slime=clamp(.35+.47*pool+.46*streak+.6*bead+.29*mouth+.21*socket,0.,1.);
+ c*=mix(vec3(.93,.91,.92),vec3(.61,.73,.72),slime);
+ c=mix(c,paint(.219,.091,.093),.31*smoothstep(.12,.54,marbling)*smoothstep(.06,.41,-flow));
+ c*=1.-.26*bead-.065*streak;
+ c*=1.+head*(.19*mottling+.14*pore);
+ c=mix(c,paint(.22,.077,.088),head*.33*smoothstep(.18,.44,mottling)*smoothstep(-.1,.5,-v));
  o.color=mix(o.color,c,k);
- o.metal=mix(o.metal,.08+.19*mantle,k);
+ o.metal=mix(o.metal,.017+.042*mantle,k);
  o.rough=mix(o.rough,clamp(.365-.11*mantle+.085*pore-.09*veins+.10*groove*plates,.21,.57),k);
- o.wet=mix(1.,.75+.4*mottled,k);
+ o.wet=mix(1.,slime,k);
+ o.rough=mix(o.rough,.182+.045*pore,.84*slime*k);
  bumps+=.29*vec2(n(q*vec2(20.,7.)),n(q*vec2(9.,21.)+.4));
  bumps.x+=.06*crease*head+.14*lid+.068*veins;
- o.bump=mix(o.bump,bumps,k);
+ o.bump=mix(o.bump,bumps*(.88-.49*slime),k);
  pulse(o,k);
+ o.height+=k*(.00086*streak+.00038*flow+.00162*bead+.00014*pore);
 }
 vec3 surroundings(vec3 r,float rough){
  float trunks=n(vec2(atan(r.x,r.y)*.62,r.z*.16))*(1.-rough);
@@ -209,7 +247,7 @@ void main(){
  vec3 T=normalize(axis-N*dot(axis,N)+1e-5);
  vec3 B=cross(N,T);
  Coat o;
- o.height=0.;
+ o.height=0.;o.glint=0.;
  o.bump=vec2(0.);o.metal=0.;o.rough=.4;o.wet=1.;o.color=vec3(.5);
  float through=0.,hollow=1.,gleam=1.;
  float k=change;
@@ -274,8 +312,9 @@ void main(){
   fish=mix(vec3(.0015),fish,smoothstep(pr-.02,pr+.025,r));
   fish=mix(fish,paint(.07,.055,.04),smoothstep(.98,1.22,r));
   // Afterwards: a small, pale, entirely human iris in a bloodshot white.
-  float hp=.185+.018*sin(time*.7);
-  vec3 human=mix(paint(.86,.71,.33),paint(.29,.40,.30),smoothstep(-.12,.25,fibre+.5*(r-.32)));
+  float hp=.161+.012*sin(time*.7)+.009*sign(rest.y);
+  vec3 human=mix(paint(.73,.646,.345),paint(.165,.312,.29),smoothstep(-.14,.23,fibre+.68*(r-.29)));
+  human*=.73+.27*smoothstep(.18,.25,r)+.24*fibre;
   human=mix(human,paint(.05,.07,.09),smoothstep(.41,.49,r));
   human=mix(vec3(.001),human,smoothstep(hp-.015,hp+.02,r));
   vec2 w=vec2(a*.46,r*.62);
@@ -283,7 +322,9 @@ void main(){
   red+=.7*(1.-smoothstep(.003,.028,abs(n(w*vec2(6.5,2.)+.3+.12*n(w*9.)))));
   vec3 white=mix(paint(.80,.75,.62),paint(.66,.09,.07),clamp(red*smoothstep(.50,1.15,r)*.92,0.,1.));
   white=mix(white,paint(.55,.12,.10),smoothstep(.95,1.5,r)*.8)*(1.-.72*smoothstep(.62,1.35,r));
-  human=mix(human,white,smoothstep(.49,.545,r));
+  float flush=smoothstep(.53,1.35,r+.12*fibre);
+  white*=vec3(.94,.94,.90)-vec3(.18,.42,.42)*flush;
+  human=mix(human,white,smoothstep(.48,.524,r));
   o.color=mix(fish,human,smoothstep(.25,.75,k));
   o.rough=.09;gleam=1.8;
  }else if(kind==3){
@@ -298,16 +339,45 @@ void main(){
    vec3 sinew=mix(paint(.55,.16,.14),paint(.20,.05,.05),smoothstep(-.15,.2,strand));
    o.color=mix(cheek,sinew,k);
    if(k>.4&&strand>.24-.18*sin(q.y*3.1416)*(k-.4))discard;
-   hollow=.72;
+   // Inside the gape, the wet membrane sees little of the open sky.
+   // Break up its grazing reflection along the stretched fibres.
+   hollow=mix(.72,.47,k);
+   o.wet=mix(1.,.16+.21*smoothstep(-.12,.41,strand),k);
+   o.bump=k*vec2(.24*strand,.11*n(q*vec2(21.,.5)));
+   gleam=mix(1.,.46,k);
   }
   o.rough=.30;through=.25;
+  hollow*=1.-.20*k;
  }else if(kind==4){
-  float stain=n(vec2(skin.x*.37,skin.z*.8))+.5*n(vec2(skin.x*1.7,skin.z*2.));
-  vec3 enamel=mix(paint(.90,.85,.70),paint(.70,.56,.33),smoothstep(-.1,.45,stain+.35*(1.-skin.z)));
-  o.color=mix(paint(.93,.90,.80),enamel,k);
-  o.color=mix(paint(.45,.13,.12),o.color,mix(1.,smoothstep(.10,.24,aux),k));
-  hollow=mix(1.,.62+.38*aux,k)*(1.-.45*smoothstep(4.,9.,mod(skin.x,20.)));
-  o.rough=.20;
+  // Stained dentine below an enamel shell. UV runs across the
+  // tooth face and up its length, so small pits cannot encircle it.
+  vec3 id=hash(vec2(skin.x,11.7));
+  float u=skin.y,h=aux;
+  vec2 uv=vec2(u*.46,h)+id.xy*8.;
+  float grit=n(uv*2.3);
+  float fibre=n(uv*vec2(1.65,.17))+.44*n(uv*vec2(3.7,.43));
+  float neck=1.-smoothstep(.09,.53,h+.075*fibre);
+  float corner=smoothstep(.68,.96,abs(u));
+  float edge=smoothstep(.72,.99,h+.06*grit);
+  float craze=abs(u-.53*sign(id.z-.5)+.23*(h-.8)+.037*n(uv*.62));
+  float split=(1.-smoothstep(.008,.019+fwidth(u)*.5,craze))*smoothstep(.55,.91,h)*step(.67,id.y);
+  vec3 ivory=mix(paint(.85,.785,.658),paint(.785,.68,.507),id.x);
+  ivory=mix(ivory,paint(.52,.34,.187),neck*(.48+.33*id.y)+corner*.17);
+  ivory=mix(ivory,paint(.745,.79,.746),edge*.52);
+  ivory*=1.+.092*fibre+.052*grit-.36*split;
+  float socket=1.-smoothstep(.105,.226,h-.098*u*u+.046*grit);
+  o.color=mix(paint(.93,.90,.80),mix(ivory,paint(.355,.077,.085),socket),k);
+  hollow=mix(1.,(.94-.29*neck-.23*corner)*(1.-.51*smoothstep(.072,.135,rest.x)),k);
+  o.rough=.225+.043*fibre+.061*neck;
+  o.height=k*(.000044*fibre-.000065*split);
+  through=.15*edge;
+ }else if(kind==8){
+  o.color=paint(.31,.305,.24);
+  o.rough=.14;
+  o.wet=1.1;
+  gleam=1.65;
+  through=.48;
+  hollow=.66;
  }else if(kind==5){
   o.color=paint(.090,.088,.095)*(.45+.9*aux)+.02*n(skin.xy*vec2(9.,60.));
   o.metal=.32;o.rough=.24;hollow=.30+.70*aux;
@@ -338,7 +408,6 @@ void main(){
  float up=.5+.5*N.z;
  vec3 ambient=mix(bounce,sky,up)*mix(.45,1.,own)*hollow;
  vec3 F0=mix(vec3(.035),o.color*1.15+.03,o.metal);
- vec3 fres=F0+(1.-F0)*pow(1.-shy,5.);
  vec3 diffuse=o.color*(1.-.55*o.metal);
  // Light bleeds a little way past the terminator in wet flesh.
  vec3 wrap=clamp((face+vec3(.24,.13,.09))/(1.+vec3(.24,.13,.09)),0.,1.);
@@ -346,7 +415,12 @@ void main(){
  c+=diffuse*through*keyColor*max(-face*.8+.35,0.)*.55*mix(.4,1.,sun);
  float broad=lobe(nh,clamp(o.rough+.16,.2,.9)),film=lobe(nh,clamp(o.rough*.55,.05,.5));
  float grazing=max(face,0.)*lit*hollow;
- c+=keyColor*grazing*(F0*broad*.42+.045*film*.55*gleam);
+ float mucosa=(kind==0||kind==7)?k:0.;
+ // A broad, damp substrate sits under a smoother dielectric film.
+ // Limit the pin-light peak on the film, then reflect an extended strip
+ // of cold sky so rivulets stay legible even away from the key light.
+ float direct=mix(film*.02475,min(film,60.)*(.009+.035*o.wet),mucosa);
+ c+=keyColor*grazing*(F0*broad*.42+direct*gleam);
  // Narrow warm scattering through thin areas and a cool edge from
  // the sky across the wet side of the skull, forearms and knuckles.
  if(kind==0 || kind==7){
@@ -355,18 +429,45 @@ void main(){
   c+=k*hollow*(vec3(.32,.092,.048)*edge*(.33+.67*max(-face,0.))
     +vec3(.23,.49,.58)*spill*(.08+.52*edge));
  }
+ if(mucosa>0. || kind==4 || kind==2){
+  float filmMask=kind==2?.81:kind==4?.36:pow(o.wet,1.38);
+  vec3 strip=normalize(vec3(-.54,-.79,.38));
+  vec3 right=normalize(cross(strip,vec3(0.,0.,1.)));
+  vec3 upStrip=cross(right,strip);
+  vec2 l=vec2(dot(R,right),dot(R,upStrip));
+  float width=mix(.165,.052,filmMask);
+  float line=exp(-dot(l*l,vec2(3.7,1./(width*width))))*smoothstep(.38,.84,dot(R,strip));
+  float returnLight=pow(max(0.,dot(R,normalize(vec3(.87,-.47,.22)))),24.);
+  float wetEdge=pow(1.-shy,3.);
+  float strength=k*filmMask*hollow*(.4+.6*own);
+  c+=strength*(vec3(.54,.78,.88)*line+vec3(.36,.42,.39)*returnLight);
+  // A second, vertical strip picks out convex ribs and the meniscus
+  // of each bead as the creature sways under the pool light.
+  vec3 wall=normalize(vec3(.36,-.93,.025));
+  float arc=dot(R,normalize(vec3(.93,.36,0.)));
+  float sheen=exp(-arc*arc*82.-R.z*R.z*1.8)*smoothstep(.36,.81,dot(R,wall));
+  c+=strength*vec3(.46,.63,.66)*sheen;
+  c+=strength*vec3(.078,.136,.151)*(.19+wetEdge);
+  c+=o.glint*vec3(.47,.71,.82)*hollow*(.12+.64*max(face,0.)+.42*wetEdge+.35*sheen);
+ }
+ if(kind==8){
+  c+=vec3(.18,.25,.26)*(.37+pow(1.-shy,2.)+.25*skin.x);
+ }
  float quiet=mix(1.,.22,dread);
  c+=surroundings(R,.55)*F0*hollow*o.metal*1.1*quiet;
  float ripple=n(skin.xy*vec2(5.,9.)+vec2(time*.03,0.))*.10;
  c+=surroundings(normalize(R+ripple*T),.12)*(.022+.62*pow(1.-shy,4.2))*hollow*gleam*o.wet*quiet;
  vec3 ember=normalize(vec3(.72,.62,.12));
  float rim=pow(1.-shy,2.4)*max(dot(N,ember)*.7+.45,0.);
+ float sheltered=kind==3?1.-.82*k:1.;
+ rim*=sheltered;
  c+=dread*dread*rim*vec3(.62,.045,.028)*.95*mix(.35,1.,hollow);
  vec3 cold=normalize(vec3(-.85,.40,.25));
- c+=dread*pow(1.-shy,3.)*max(dot(N,cold)*.8+.2,0.)*vec3(.20,.30,.36)*.9;
+ c+=sheltered*dread*pow(1.-shy,3.)*max(dot(N,cold)*.8+.2,0.)*vec3(.20,.30,.36)*.9;
  if(kind==2){
   vec3 lamp=normalize(L+vec3(0.,0.,.25));
-  c+=vec3(1.)*smoothstep(.972,.985,dot(R,lamp))*mix(.75,1.2,dread);
+  c+=vec3(1.)*smoothstep(.979,.993,dot(R,lamp))*mix(.75,1.2,dread);
+  c+=k*vec3(.71,.88,.99)*smoothstep(.992,.998,dot(R,normalize(vec3(-.33,-1.,.21))));
  }
  c=c/(1.+.22*c);
  vec3 rgb=pow(max(c,0.),vec3(1./2.2));

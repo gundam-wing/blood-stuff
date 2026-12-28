@@ -68,4 +68,6 @@ void main(){
  vec3 q=(world-eye)*mat3(view);
  gl_Position=vec4(q.xy*scale,q.z*1.003-0.2003,q.z);
 #endif
+ // Keep the collapsed mouth threads out of both shadow and colour passes.
+ if(kind==8 && change<.92)gl_Position=vec4(2.,2.,2.,1.);
 }

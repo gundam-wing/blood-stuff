@@ -437,33 +437,54 @@ fn Skin.teeth(mut k:Skin) {
                 let inset=if lower {0.80f64}else{0.84}
                 let hook=if lower {0.019*bell(xf,0.006,0.012)}else{0.0}
                 let cf=p3(xf+0.004,side*curve(BX,BW,xf)*inset,-gape(xf)+hook-dir*0.001)
-                let cm=p3(xm+0.007,side*curve(MX,MW,xm)*inset,-curve(MX,MB,xm)-dir*0.003)
-                // Lay the wide face of each crown along the arch.
-                let dw=curve(MX,MW,xm+0.002)-curve(MX,MW,(xm-0.002).max(0.055))
-                let along=p3(0.004,side*dw,0.0).unit()
+                // The mandibular teeth sit just inside the upper arch.
+                // The front teeth have worn blades, the canines a longer cusp.
+                let key=run+20.0*jaw.to_f64()
+                let skew=s(37.6*key+2.3*side)
+                let wear=c(11.2*key+4.1*side)
+                let molar=smooth((run-3.0)/2.0)
+                let fang=if i==2 {1.0f64}else{0.0}
+                let tilt=0.13*skew+0.11*fang*side
+                let dw=curve(MX,MW,xm+0.001)-curve(MX,MW,(xm-0.001).max(0.055))
+                let tangent=p3(0.002,side*dw*inset,0.0).unit()
+                let along=p3(tangent.x*c(tilt)-tangent.y*s(tilt),tangent.y*c(tilt)+tangent.x*s(tilt),0.0)
                 let across=p3(-along.y,along.x,0.0)
-                let molar=smooth((i.to_f64()-3.5)/2.0)
-                let tall=(0.0175-0.0045*molar)*(if i==2 {1.13f64}else{1.0})*(if lower {0.86f64}else{1.0})
-                let wide=if lower && i<2 {0.0046f64}else{0.0058}
+                let sink=if lower {0.0057-0.0028*molar}else{0.0}
+                let cm=p3(xm+0.006+sink+0.00065*skew,side*curve(MX,MW,xm)*inset,-curve(MX,MB,xm)-dir*0.003)
+                let tall=(0.0154+0.0051*fang-0.0045*molar+0.0012*wear)*(if lower {0.81f64}else{1.0})
+                let wide=(if i==0 {0.00552f64}else if i==1 {0.00505}else{0.00548})*(if lower {0.96f64}else{1.0})*(1.0+0.056*skew)
                 let base=k.verts.len()
-                for r in 0..7 {
-                    let t=r.to_f64()/6.0
-                    let cap=if r==6 {0.0f64}else if r==5 {0.80}else{1.0}
-                    let crown=(0.72+0.28*smooth(t/0.6))*cap
-                    let thin=mix(0.0044,mix(0.0020,0.0042,molar),t)*cap
-                    let lift=if r==6 {0.985f64}else{t}
-                    let point=0.0017*(1.0-t)*(1.0-t*0.3)
-                    for j in 0..10 {
-                        let a=j.to_f64()*0.6283185
-                        let sq=(c(a).abs().pow(3.0)+s(a).abs().pow(3.0)).pow(-0.3333)
-                        let f=cf.add(p3(point*c(a)+0.0025*t*t,point*s(a),dir*0.0074*t))
-                        let m=cm.add(along.mul(wide*crown*sq*c(a))).add(across.mul(thin*sq*s(a))).add(p3(0.0,0.0,dir*tall*lift))
-                        let out=along.mul(c(a)).add(across.mul(s(a))).add(p3(0.0,0.0,if r>4 {dir}else{0.0}))
+                let levels=[0.0f64,0.12,0.26,0.43,0.62,0.76,0.86,0.935,0.98,1.0]
+                for t in levels {
+                    let neck=0.69+0.31*smooth(t/0.65)
+                    let edge=smooth((t-0.79)/0.24)
+                    let cusp=smooth((t-0.48)/0.55)*fang
+                    let crown=neck*(1.0-0.29*edge)*(1.0-0.88*cusp)
+                    let thin=mix(0.00355,mix(0.0015,0.0037,molar),t)*(1.0-0.65*edge)*(1.0-0.67*cusp)
+                    let point=0.00004+0.00166*(1.0-t)*(1.0-t*0.3)
+                    for j in 0..16 {
+                        let a=j.to_f64()*6.28318530718/16.0
+                        let u=c(a)
+                        let v=s(a)
+                        let sq=(u.abs().pow(2.65)+v.abs().pow(2.65)).pow(-1.0/2.65)
+                        let f=cf.add(along.mul(point*u)).add(across.mul(point*v)).add(p3(0.0025*t*t,0.0,dir*0.0074*t))
+                        let lean=0.00087*skew*t+0.0009*fang*t*t
+                        let bow=side*(0.00062*s(3.14*t)-0.0011*fang*t*t)
+                        let cut=if i==1 && side<0.0 && !lower {0.14*bell(u,0.55,0.31)}else{0.0}
+                        let lift=t+(0.049*wear*u-0.068*u*u-cut+0.028*molar*c(4.0*a))*(1.0-0.95*cusp)*t.pow(4.0)
+                        let m=cm.add(along.mul(wide*crown*sq*u+lean)).add(across.mul(thin*sq*v+bow)).add(p3(0.0,0.0,dir*tall*lift))
+                        let out=along.mul(u).add(across.mul(v)).add(p3(0.0,0.0,dir*edge))
                         let bone=if lower {12.0f64}else{0.0}
-                        k.verts.push(Vert {f,m,hint:out,kind:4.0,aux:t,a:bone,b:bone,delay:0.5,tex:p3(run+20.0*jaw.to_f64(),side,t)})
+                        // Project across the crown and along its length. Only the
+                        // identity is constant around a ring, never the pigment.
+                        k.verts.push(Vert {f,m,hint:out,kind:4.0,aux:t,a:bone,b:bone,delay:0.5,tex:p3(side*key,crown*sq*u,sq*v)})
                     }
                 }
-                k.lattice(base,7,10,true)
+                k.lattice(base,10,16,true)
+                k.cap(base+9*16,16,true)
+                let end=k.verts.len()-1
+                k.verts[end].hint=p3(0.0,0.0,dir)
+                k.verts[end].tex=p3(side*key,0.0,0.0)
             }
         }
     }
@@ -481,6 +502,31 @@ fn Skin.teeth(mut k:Skin) {
         }
     }
     k.lattice(base,16,14,true)
+}
+// Fine threads span the wet lip margins. Each row interpolates the
+// two jaw bones so the ends remain planted as the mouth opens.
+fn Skin.saliva(mut k:Skin) {
+    for strand in 0..3 {
+        let side=if strand==0 {1.0f64}else{-1.0}
+        let x0=if strand==0 {0.075f64}else if strand==1 {0.086}else{0.062}
+        let base=k.verts.len()
+        for i in 0..19 {
+            let t=i.to_f64()/18.0
+            let bend=4.0*t*(1.0-t)
+            let x=x0+t*(if strand==1 {0.009f64}else{-0.002})+0.003*bend
+            let y=side*(curve(MX,MW,x)*mix(0.939,0.89,t)-0.002*bend)
+            let z=-curve(MX,MB,x)+0.004-0.008*t
+            let neck=0.00048+0.0016*(1.0-bend).pow(4.0)
+            let width=neck+0.00065*bell(t,0.31+0.13*strand.to_f64(),0.083)
+            for j in 0..7 {
+                let a=j.to_f64()*6.2831853/7.0
+                let out=p3(c(a),s(a),0.0)
+                let m=p3(x,y,z).add(out.mul(width))
+                k.verts.push(Vert {f:p3(0.10,0.0,0.015),m,hint:out,kind:8.0,aux:t,a:0.0,b:12.0,w:t,delay:0.5,tex:p3(c(a),s(a),t)})
+            }
+        }
+        k.lattice(base,19,7,true)
+    }
 }
 fn aim(axis:P3,u:f64,v:f64,w:f64)->P3 {
     let z=axis.unit()
@@ -764,6 +810,7 @@ fn creature()->Skin {
     k.body()
     k.jaw()
     k.teeth()
+    k.saliva()
     k.eyes()
     k.fin(Fin {from:0.395,to:0.530,high:0.092,rake:0.62,tip:0.42,id:0.0,rays:13.0,crest:0.105})
     k.fin(Fin {from:0.738,to:0.768,high:0.040,rake:1.50,tip:0.9,id:1.0,rays:5.0,crest:0.045})
