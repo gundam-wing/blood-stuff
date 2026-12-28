@@ -39,6 +39,16 @@ One zero-import WASM instance owns the app. A generic host in app/host.blood ope
 
 [anomalyco/bloodshot](https://github.com/anomalyco/bloodshot/tree/f70174728f64da716c5bd2f9d7a85bed1019e6f7) supplies the Perlin noise implementation and the lens section of src/core/space/camera.blood. They are namespaced locally as winter. See site/Bloodshot-LICENSE.txt. The desktop renderer is not embedded.
 
+### The trout
+
+A brown trout enters upstream, leaps once in the middle pool, runs both falls and breaches from the plunge pool. It hangs in the air while it changes, drops to its feet and stands there. The sequence starts by itself. The fish button replays it, dragging orbits around the trout, and Reset view ends it and returns to the photograph's viewpoint. With reduced motion set, nothing plays until the fish button is pressed.
+
+- app/trout.blood builds one skinned mesh that stores two rest shapes, the trout and the husk, with a delay per vertex so the change spreads unevenly. The limbs are folded inside the fish from the start.
+- app/story.blood is the timeline. It poses 47 bones as a function of story time alone, along with the chase camera, wakes and splashes.
+- shaders/trout.frag paints both skins. shaders/scene.frag refracts the fish through the water surface, and shaders/stamp.frag draws whatever is above it. shaders/spray.vert and shaders/spray.frag draw splashes and drips. shaders/post.frag holds the night grade and lamp.
+
+The camera moves for most of the sequence, so the forest is redrawn on those frames instead of coming from the cache.
+
 ### Frozen ledges and current
 
 Tap the snowflake in Live 3D to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view. Still preserves the earlier offline render for comparison.
@@ -47,4 +57,4 @@ The old cliff used repeated nine-sided solids and left little room for an underc
 
 The water mesh in app/main.blood defines the two lips, splash zones and bank setbacks. shaders/scene.vert varies the speed along the channel and displaces the surface. shaders/scene.frag combines ripples, moving foam, reflections and fine aerated spray. These are real-time approximations. The ice and water share a foreground pass and the rock and forest layers are cached until the camera changes.
 
-The Blood tests check bed ordering, the clearance under the main icicles, the camera toggle and the animated command buffer, along with the rest of the application and framework tests.
+The Blood tests check both creature shapes, joint continuity through the story, the route over the falls, replay and reduced motion, bed ordering, the clearance under the main icicles, the camera toggle and the animated command buffer, along with the rest of the application and framework tests.

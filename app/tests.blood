@@ -23,11 +23,11 @@ test "animation skips static drawing and geometry uploads" {
     r.last=120
     r.count=270
     let frame=web.FrameEvent.parse("12,0,2,390,844,0")
-    r.frame(mut g,Camera {},frame,true,0.0)
+    r.frame(mut g,Shot {},frame,true,0.0)
     let full=g.encoded_len()
     assert r.width==780 && r.height==1688
     g.clear()
-    r.frame(mut g,Camera {},frame,false,0.07)
+    r.frame(mut g,Shot {},frame,false,0.07)
     assert g.encoded_len()<full
     assert g.encoded_len()<512
 }
@@ -64,4 +64,88 @@ test "ice view toggles and returns to the original composition" {
     assert st.cam.zoom>1.0
     let _=on(mut st,.Ice,web.Event.empty(),mut cmds)
     assert !st.cam.ice && st.cam.zoom==1.0
+}
+
+test "both rest shapes are closed, finite and outward facing" {
+    let k=creature()
+    assert k.tris.len()%3==0
+    let facing:f64=0.0
+    let away:f64=0.0
+    for v in k.verts {
+        assert v.f.norm()<2.0 && v.m.norm()<2.5
+        assert (v.n.norm()-1.0).abs()<0.001 && (v.q.norm()-1.0).abs()<0.001
+        assert v.a<BONES.to_f64() && v.b<BONES.to_f64()
+        assert v.w>=0.0 && v.w<=1.0 && v.delay>=0.0 && v.delay<=1.0
+        // Flank normals point away from the midline.
+        if v.kind==0.0 && v.aux==0.0 && v.f.y.abs()>0.03 && v.f.x>0.25 && v.f.x<0.85 {
+            if v.n.y*v.f.y>0.0 {facing+=1.0}else{away+=1.0}
+        }
+    }
+    for id in k.tris { assert id.to_u64()<k.verts.len() }
+    assert facing>1000.0 && away<facing*0.01
+}
+
+test "limbs stay folded inside the trout until it changes" {
+    for v in creature().verts {
+        if v.kind==7.0 && v.aux<0.79 {
+            assert v.f.y.abs()<curve(BX,BW,v.f.x)
+            assert v.f.z>-curve(BX,BB,v.f.x)
+        }
+    }
+    let before=growth(17.5)
+    assert before.body==0.0 && before.arms==0.0 && before.legs==0.0 && before.head==0.0
+    let after=growth(FINALE)
+    assert after.body==1.0 && after.arms==1.0 && after.legs==1.0 && after.head==1.0 && after.dread==1.0
+}
+
+test "every joint moves continuously through the whole story" {
+    let eye=p3(-0.7,4.0,1.0)
+    let last=perform(0.0,eye)
+    for i in 1..3200 {
+        let now=perform(i.to_f64()/60.0,eye)
+        for b in 0..BONES {
+            let p=now.place[b]
+            assert p.x>-6.0 && p.x<6.0 && p.z>-3.0 && p.z<5.0
+            assert p.sub(last.place[b]).norm()<0.16
+            let q=now.turn[b]
+            let o=last.turn[b]
+            assert (q.x*o.x+q.y*o.y+q.z*o.z+q.w*o.w).abs()>0.93
+        }
+        last=now
+    }
+}
+
+test "the trout runs both falls before it leaves the plunge pool" {
+    let y=swim(0.0).y
+    for i in 1..340 {
+        let now=swim(i.to_f64()*0.05)
+        assert now.y<=y+0.0001
+        y=now.y
+    }
+    assert swim(4.0).y>15.6 && swim(4.0).z>2.6
+    assert swim(8.0).y<14.3 && swim(8.0).z<1.9
+    assert swim(13.5).y<9.1 && swim(13.5).z<0.0
+    assert swim(18.5).z>1.3
+}
+
+test "the story starts by itself, replays, and respects reduced motion" {
+    let st=State {renderer:Renderer.new()}
+    st.renderer.stage=6
+    let cmds=web.Cmds.new<Msg>()
+    let _=notify(mut st,1,1,"1000,0,2,390,844,0",mut cmds)
+    assert st.story==0.0
+    for i in 1..50 {
+        let frame="${1000+i*50},0,2,390,844,0"
+        let _=notify(mut st,1,1,frame,mut cmds)
+    }
+    assert st.story>2.3 && st.story<2.6
+    let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"4000,0,2,390,844,0",mut cmds)
+    assert st.story<0.0 && !st.follow
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    assert st.story==0.0 && st.follow && st.animated
+    let calm=State {renderer:Renderer.new(),animated:false}
+    calm.renderer.stage=6
+    let _=notify(mut calm,1,1,"1000,0,2,390,844,0",mut cmds)
+    assert calm.ready && calm.story<0.0
 }

@@ -11,10 +11,14 @@ in vec3 sunCoord;
 flat in int type;
 uniform sampler2D field,leaves;
 uniform sampler2DShadow shade;
+uniform sampler2D fishTex,fishDepth;
+uniform vec4 wake;
+uniform float present;
 uniform vec3 eye;
 uniform float time;
 out vec4 frag;
 float n(vec2 v){return texture(field,v).r-.5;}
+float reach(float d){return .10015/(1.0015-d);}
 float shadow(float key){
  if(any(lessThan(sunCoord,vec3(.005)))||any(greaterThan(sunCoord,vec3(.995))))return 1.;
  vec3 p=sunCoord;
@@ -64,7 +68,11 @@ void main(){
   float frothGrain=n(churn*6.2+tumble*.25)+.65*n(churn*13.4+.12*warp);
   float cells=abs(n(churn*1.4+tumble*.124)+.21*frothGrain);
   float ridges=1.-smoothstep(.015,.151,cells);
-  float fill=tint+.345*surge+.205*roil+.145*lace+.087*frothGrain;
+  // Rings and broken water around anything at the surface.
+  float gap=length(world.xy-wake.xy);
+  float stir=wake.w*exp(-gap*gap*3.4);
+  float rings=wake.w*exp(-gap*1.5)*sin(27.*gap-8.5*time+4.*warp.x);
+  float fill=tint+.30*stir+.10*rings+.345*surge+.205*roil+.145*lace+.087*frothGrain;
   float foam=smoothstep(.185,.776,fill);
   float broken=smoothstep(.185,.408,roil+.21*lace+.35*surge);
   float tail=smoothstep(9.8,11.05,world.y)*(1.-smoothstep(13.85,16.6,world.y));
@@ -73,10 +81,14 @@ void main(){
   // Ripples pick up a broken reflection of the dark banks and cool sky.
   float lip=exp(-pow(abs(world.y-9.56)*1.72,2.))+exp(-pow(abs(world.y-14.72)*2.03,2.));
   vec3 meanN=normalize(vec3(.19*surge,-2.35*lip,1.));
-  vec3 surface=normalize(mix(N,meanN,.64)+vec3(.64*warp.x,.52*roil,.15*lace));
+  vec3 surface=normalize(mix(N,meanN,.64)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
   float fresnel=pow(1.-clamp(dot(surface,V),0.,1.),3.);
   vec2 ray=clamp(screen+vec2(.038*roil,.084+.054*surge)+surface.xy*.06,vec2(.002),vec2(.998));
-  vec3 trees=texture(bank,ray).rgb;
+  // Open water has nothing behind it in the bank layer. Carry the ray on up
+  // the frame until it meets a bank or leaves for the sky.
+  vec4 mirror=texture(bank,ray);
+  for(int i=0;i<6&&mirror.a<.5;i++){ray.y=min(ray.y+.11,.998);mirror=texture(bank,ray);}
+  vec3 trees=mirror.rgb;
   vec3 water=mix(vec3(.089,.084,.065),trees*vec3(.58,.66,.71),.65);
   water=mix(water,vec3(.79,.846,.93),clamp(.13+.81*fresnel+.25*warp.y+.23*lace,0.,1.));
   vec3 tannin=vec3(.822,.763,.612);
@@ -88,6 +100,19 @@ void main(){
   rgb+=foam*(.108*ridges-.023+.044*tumble.y);
   rgb+=.085*plunge*core;
   rgb+=.055*smoothstep(.36,.65,lace)*smoothstep(.16,.67,tint);
+  // The trout is drawn to its own target. Look it up through the refracting
+  // surface and lose it with depth and beneath foam.
+  vec2 look=clamp(screen+surface.xy*.012+vec2(warp.x,roil)*.007,vec2(.001),vec2(.999));
+  float here=reach(gl_FragCoord.z);
+  float below=reach(texture(fishDepth,look).x)-here;
+  if(below<0.){look=screen;below=reach(texture(fishDepth,look).x)-here;}
+  vec4 sunk=texture(fishTex,look);
+  if(present>.5&&sunk.a>.5&&below>0.){
+   float seen=exp(-3.1*below)*(1.-.86*foam);
+   vec3 brown=sunk.rgb*mix(vec3(1.),vec3(.70,.66,.46),clamp(below*2.6,0.,1.));
+   rgb=mix(rgb,brown*(.90+.5*lace)+.34*fresnel*vec3(.79,.846,.93),seen);
+   rgb+=(.30+.7*lace)*exp(-38.*below)*vec3(.80,.83,.85);
+  }
  }else if(type==7){
   // The cached riverbank behind the ice provides transmitted color. Facets
   // bend the sample and graze the winter sky on opposite sides of a drip.

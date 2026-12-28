@@ -1,0 +1,724 @@
+namespace winter
+
+// One skin with two rest shapes: a brown trout, and the thing it becomes. Rest
+// space has X from snout to tail, Y to the animal's left and Z dorsal. A biped
+// lying along the same axis lines up with the fish, so the spine, the paired
+// fins and the skull each have a single continuous counterpart.
+
+@derive(Copy,Eq)
+struct P3 { x:f64=0.0,y:f64=0.0,z:f64=0.0 }
+fn p3(x:f64,y:f64,z:f64)->P3 { P3 {x,y,z} }
+fn P3.add(a:P3,b:P3)->P3 { P3 {x:a.x+b.x,y:a.y+b.y,z:a.z+b.z} }
+fn P3.sub(a:P3,b:P3)->P3 { P3 {x:a.x-b.x,y:a.y-b.y,z:a.z-b.z} }
+fn P3.mul(a:P3,k:f64)->P3 { P3 {x:a.x*k,y:a.y*k,z:a.z*k} }
+fn P3.dot(a:P3,b:P3)->f64 { a.x*b.x+a.y*b.y+a.z*b.z }
+fn P3.cross(a:P3,b:P3)->P3 { P3 {x:a.y*b.z-a.z*b.y,y:a.z*b.x-a.x*b.z,z:a.x*b.y-a.y*b.x} }
+fn P3.norm(a:P3)->f64 { a.dot(a).sqrt() }
+fn P3.unit(a:P3)->P3 {
+    let n=a.norm()
+    if n<0.000000001 { P3 {} } else { a.mul(1.0/n) }
+}
+fn P3.lerp(a:P3,b:P3,t:f64)->P3 { a.add(b.sub(a).mul(t)) }
+
+// Monotone cubic through a table. It never overshoots, so silhouettes stay
+// convex and animation tracks settle exactly on repeated keys.
+fn secant(xs:[f64],ys:[f64],i:u64)->f64 { (ys[i+1]-ys[i])/(xs[i+1]-xs[i]) }
+fn slope(xs:[f64],ys:[f64],i:u64)->f64 {
+    if i==0 { return secant(xs,ys,0) }
+    if i+1==xs.len() { return secant(xs,ys,i-1) }
+    let a=secant(xs,ys,i-1)
+    let b=secant(xs,ys,i)
+    if a*b<=0.0 { 0.0 } else { 2.0*a*b/(a+b) }
+}
+fn curve(xs:[f64],ys:[f64],x:f64)->f64 {
+    let n=xs.len()
+    if x<=xs[0] { return ys[0] }
+    if x>=xs[n-1] { return ys[n-1] }
+    let i:u64=0
+    while xs[i+1]<x { i+=1 }
+    let h=xs[i+1]-xs[i]
+    let t=(x-xs[i])/h
+    let u=1.0-t
+    let a=slope(xs,ys,i)*h
+    let b=slope(xs,ys,i+1)*h
+    u*u*(1.0+2.0*t)*ys[i]+t*u*u*a+t*t*(3.0-2.0*t)*ys[i+1]-t*t*u*b
+}
+fn bell(x:f64,at:f64,width:f64)->f64 {
+    let q=(x-at)/width
+    (-q*q).exp()
+}
+
+// Spine joints for both rest shapes. Bone 0 is the skull, bone k spans joints
+// k-1..k and bone 11 carries the caudal fin.
+const JF:[f64;11]=[0.21,0.27,0.33,0.39,0.45,0.51,0.60,0.69,0.78,0.86,0.92]
+const JM:[f64;11]=[0.26,0.34,0.44,0.56,0.70,0.86,0.98,1.08,1.17,1.25,1.31]
+const JAW:u64=12
+const EYE:u64=13
+const ARM_L:u64=15
+const ARM_R:u64=28
+const LEG_L:u64=41
+const LEG_R:u64=44
+const BONES:u64=47
+
+// Trout half-width, back, belly and gape, measured from the reference.
+const BX:[f64;18]=[0.0,0.004,0.012,0.03,0.06,0.10,0.15,0.21,0.28,0.36,0.44,0.52,0.60,0.68,0.76,0.84,0.90,0.93]
+const BW:[f64;18]=[0.0,0.013,0.022,0.033,0.043,0.053,0.060,0.066,0.071,0.073,0.070,0.061,0.048,0.035,0.0235,0.015,0.010,0.005]
+const BT:[f64;18]=[0.0,0.012,0.020,0.033,0.048,0.067,0.085,0.097,0.113,0.124,0.126,0.116,0.099,0.079,0.060,0.047,0.047,0.046]
+const BB:[f64;18]=[0.0,0.012,0.021,0.039,0.058,0.077,0.092,0.101,0.116,0.126,0.126,0.113,0.089,0.064,0.049,0.043,0.045,0.046]
+const GX:[f64;7]=[0.0,0.004,0.02,0.06,0.10,0.14,0.18]
+const GZ:[f64;7]=[0.0,0.004,0.010,0.021,0.032,0.041,0.050]
+// The same four for the biped. The skull shortens, the ribcage opens and the
+// abdomen is starved. Everything past the pelvis withers to a dragging tail.
+const RF:[f64;16]=[0.0,0.02,0.05,0.10,0.15,0.21,0.27,0.33,0.39,0.45,0.51,0.60,0.69,0.78,0.86,0.93]
+const RM:[f64;16]=[0.055,0.062,0.082,0.135,0.195,0.26,0.34,0.44,0.56,0.70,0.86,0.98,1.08,1.17,1.25,1.32]
+const MX:[f64;27]=[0.055,0.060,0.068,0.082,0.105,0.135,0.17,0.21,0.26,0.30,0.34,0.38,0.42,0.46,0.50,0.56,0.63,0.70,0.76,0.82,0.87,0.92,0.97,1.03,1.10,1.20,1.32]
+const MW:[f64;27]=[0.0,0.030,0.044,0.056,0.066,0.074,0.080,0.080,0.066,0.058,0.062,0.090,0.135,0.158,0.155,0.142,0.128,0.106,0.088,0.094,0.108,0.100,0.066,0.040,0.028,0.018,0.006]
+const MT:[f64;27]=[0.0,0.030,0.052,0.074,0.095,0.112,0.124,0.124,0.098,0.078,0.070,0.072,0.078,0.084,0.088,0.090,0.082,0.066,0.054,0.056,0.066,0.066,0.050,0.034,0.026,0.018,0.008]
+const MB:[f64;27]=[0.0,0.012,0.018,0.024,0.030,0.036,0.044,0.060,0.062,0.056,0.054,0.056,0.064,0.074,0.082,0.082,0.066,0.040,0.032,0.040,0.052,0.050,0.040,0.030,0.024,0.016,0.008]
+
+fn stretch(x:f64)->f64 { curve(RF,RM,x) }
+
+@derive(Copy)
+struct Vert {
+    f:P3
+    m:P3
+    n:P3=P3 {}
+    q:P3=P3 {}
+    hint:P3=P3 {}
+    kind:f64=0.0
+    aux:f64=0.0
+    a:f64=0.0
+    b:f64=0.0
+    w:f64=0.0
+    delay:f64=0.0
+    tex:P3=P3 {}
+}
+struct Skin { verts:Vec<Vert>, tris:Vec<u32> }
+fn Skin.new()->Skin { Skin {verts:[],tris:[]} }
+fn Skin.lattice(mut k:Skin,base:u64,rows:u64,cols:u64,wrap:bool) {
+    let last=if wrap {cols}else{cols-1}
+    for r in 0..rows-1 {
+        for i in 0..last {
+            let j=(i+1)%cols
+            let p=(base+r*cols+i).to_u32()
+            let q=(base+(r+1)*cols+i).to_u32()
+            let u=(base+(r+1)*cols+j).to_u32()
+            let v=(base+r*cols+j).to_u32()
+            for id in [p,q,u,p,u,v] { k.tris.push(id) }
+        }
+    }
+}
+// Area-weighted normals for both rest shapes. Parts that start folded inside
+// the fish borrow the normal of the shape they grow into.
+fn Skin.finish(mut k:Skin) {
+    let n=k.tris.len()/3
+    for t in 0..n {
+        let i=k.tris[3*t].to_u64()
+        let j=k.tris[3*t+1].to_u64()
+        let l=k.tris[3*t+2].to_u64()
+        let a=k.verts[i]
+        let b=k.verts[j]
+        let d=k.verts[l]
+        let nf=b.f.sub(a.f).cross(d.f.sub(a.f))
+        let nm=b.m.sub(a.m).cross(d.m.sub(a.m))
+        for id in [i,j,l] {
+            k.verts[id].n=k.verts[id].n.add(nf)
+            k.verts[id].q=k.verts[id].q.add(nm)
+        }
+    }
+    for i in 0..k.verts.len() {
+        let v=k.verts[i]
+        let a=v.n.unit()
+        let b=v.q.unit()
+        if a.norm()<0.5 { a=b }
+        if b.norm()<0.5 { b=a }
+        if v.hint.norm()>0.0 {
+            if a.dot(v.hint)<0.0 { a=a.mul(-1.0) }
+            if b.dot(v.hint)<0.0 { b=b.mul(-1.0) }
+        }
+        k.verts[i].n=a
+        k.verts[i].q=b
+    }
+    for r in 0..BODY_ROWS {
+        let i=r*BODY_COLS+48
+        let a=k.verts[i].n.add(k.verts[i+1].n).unit()
+        let b=k.verts[i].q.add(k.verts[i+1].q).unit()
+        for id in [i,i+1] {
+            k.verts[id].n=a
+            k.verts[id].q=b
+        }
+    }
+}
+fn push3(mut b:std.bytes.Bytes,p:P3) {
+    b.push_u32_le(p.x.to_f32().to_bits())
+    b.push_u32_le(p.y.to_f32().to_bits())
+    b.push_u32_le(p.z.to_f32().to_bits())
+}
+const SKIN_STRIDE:u32=84
+fn Skin.pack(k:Skin)->std.bytes.Bytes {
+    let out=std.bytes.Bytes.with_capacity(k.verts.len()*84)
+    for v in k.verts {
+        push3(mut out,v.f)
+        out.push_u32_le(v.kind.to_f32().to_bits())
+        out.push_u32_le(v.aux.to_f32().to_bits())
+        push3(mut out,v.m)
+        push3(mut out,v.n)
+        push3(mut out,v.q)
+        out.push_u32_le(v.a.to_f32().to_bits())
+        out.push_u32_le(v.b.to_f32().to_bits())
+        out.push_u32_le(v.w.to_f32().to_bits())
+        out.push_u32_le(v.delay.to_f32().to_bits())
+        push3(mut out,v.tex)
+    }
+    move out
+}
+
+// Two neighbouring spine bones and the blend between their midpoints.
+@derive(Copy)
+struct Bind { a:f64=0.0,b:f64=0.0,w:f64=0.0 }
+fn middle(joints:[f64],k:u64)->f64 {
+    if k==0 { joints[0]-0.03 } else if k==11 { joints[10]+0.03 } else { 0.5*(joints[k-1]+joints[k]) }
+}
+fn bind_at(joints:[f64],x:f64)->Bind {
+    if x<=middle(joints,0) { return Bind {} }
+    for k in 0..11 {
+        let lo=middle(joints,k)
+        let hi=middle(joints,k+1)
+        if x<hi { return Bind {a:k.to_f64(),b:(k+1).to_f64(),w:clamp((x-lo)/(hi-lo))} }
+    }
+    Bind {a:11.0,b:11.0,w:0.0}
+}
+
+// Trout cross sections. Ahead of the jaw hinge the underside folds into a
+// vaulted palate with a lip at each edge.
+fn gape(x:f64)->f64 { curve(GX,GZ,x) }
+const EYE_F:P3=P3 {x:0.083,y:0.0405,z:0.021}
+const EYE_M:P3=P3 {x:0.100,y:0.0480,z:0.047}
+fn headness(x:f64)->f64 { 1.0-smooth((x-0.125)/0.055) }
+fn palate(k:f64,depth:f64)->f64 { depth*(0.95*smooth((k-0.48)/0.45)-smooth(k/0.46)) }
+fn trout_at(x:f64,th:f64)->P3 {
+    let w=curve(BX,BW,x)
+    let top=curve(BX,BT,x)
+    let low=curve(BX,BB,x)
+    let sn=s(th)
+    let cs=c(th)
+    let side=if sn<0.0 {-1.0f64}else{1.0}
+    let y=w*side*sn.abs().pow(0.92)
+    let k=cs.abs()
+    let z=if cs>0.0 {top*k}else{mix(-low*k,palate(k,gape(x)),headness(x))}
+    // Orbit, gill cover and cheek plates are modelled rather than painted.
+    let ex=x-EYE_F.x
+    let ez=z-EYE_F.z
+    let ring=(ex*ex+ez*ez).sqrt()/0.0165
+    let lump=0.0030*bell(ring,1.22,0.24)-0.0050*(1.0-smooth((ring-0.62)/0.5))
+    let rear=0.199+0.017*(1.0-((z+0.022)/0.075)*((z+0.022)/0.075))
+    let gill=smooth((z+0.108)/0.03)*(1.0-smooth((z-0.040)/0.03))
+    lump=lump+0.0058*smooth((x-0.125)/0.06)*(1.0-smooth((x-rear)/0.0055))*gill
+    lump=lump-0.0016*bell(x,0.147+0.12*(z+0.02)*(z+0.02)*8.0,0.0035)*gill
+    lump=lump+0.0014*bell(z,0.004,0.006)*smooth((x-0.09)/0.02)*(1.0-smooth((x-0.14)/0.02))
+    let show=if cs>0.0 {1.0}else{1.0-headness(x)*smooth((k-0.3)/0.2)}
+    let out=p3(0.0,y/(w*w+0.00001),z/(top*top+0.00001)).unit().mul(lump*show)
+    p3(x,y,z).add(out)
+}
+fn husk_at(xf:f64,th:f64)->P3 {
+    let x=stretch(xf)
+    let w=curve(MX,MW,x)
+    let top=curve(MX,MT,x)
+    let low=curve(MX,MB,x)
+    let sn=s(th)
+    let cs=c(th)
+    let side=if sn<0.0 {-1.0f64}else{1.0}
+    let chest=smooth((x-0.38)/0.06)*(1.0-smooth((x-0.88)/0.1))
+    let y=w*side*sn.abs().pow(mix(0.94,0.80,chest))
+    let k=cs.abs()
+    let head=headness(xf)
+    let throat=low+0.03*bell(x,0.215,0.035)
+    let z=if cs>0.0 {top*k.pow(mix(1.0,0.86,chest))}else{mix(-throat*k.pow(mix(1.0,0.82,chest)),palate(k,low),head)}
+    let v=if cs>0.0 {z/(top+0.0001)}else{z/(low+0.0001)}
+    let arc=if th>3.14159265 {6.2831853-th}else{th}
+    let lump=0.0
+    // Ribs slope towards the sternum and stand clear of the skin.
+    let cage=smooth((x-0.475)/0.05)*(1.0-smooth((x-0.705)/0.05))
+    let rib=0.5+0.5*c(6.2831853*(x-0.045*(1.0-v))/0.037)
+    let ribbed=smooth((arc-0.35)/0.35)*(1.0-0.75*smooth((arc-2.65)/0.3))
+    lump=lump+cage*ribbed*(0.0135*rib*rib-0.0065)
+    lump=lump-0.010*cage*bell(arc,3.14159,0.18)
+    // Vertebrae break the skin from the skull to the tail.
+    let knob=0.5+0.5*c(6.2831853*x/0.0385)
+    let column=smooth((x-0.24)/0.06)
+    lump=lump+column*bell(arc,0.0,0.15)*(0.004+0.019*knob*knob)*mix(1.0,0.5,smooth((x-0.95)/0.2))
+    lump=lump-column*(1.0-smooth((x-0.9)/0.1))*0.009*bell(arc,0.36,0.14)
+    lump=lump+0.017*bell(x,0.525+0.05*(arc-0.8),0.05)*bell(arc,0.80,0.23)
+    lump=lump+0.012*bell(x,0.398+0.10*bell(arc,3.14159,0.5)*0.25,0.010)*smooth((arc-1.7)/0.3)*(1.0-bell(arc,3.14159,0.2))
+    lump=lump+0.019*bell(x,0.835,0.030)*bell(arc,2.02,0.34)
+    // Two tendons run up the throat. Gills stay open between them.
+    lump=lump+0.008*bell(arc,2.45,0.16)*smooth((x-0.24)/0.04)*(1.0-smooth((x-0.39)/0.04))
+    let slits=0.5+0.5*c(6.2831853*(x-0.012*v)/0.0185)
+    lump=lump-0.010*slits*slits*bell(arc,1.50,0.42)*smooth((x-0.262)/0.012)*(1.0-smooth((x-0.332)/0.012))
+    let ex=x-EYE_M.x
+    let ez=z-EYE_M.z
+    let ring=(ex*ex+ez*ez).sqrt()/0.0215
+    lump=lump+0.0055*bell(ring,1.32,0.27)-0.0095*(1.0-smooth((ring-0.62)/0.5))
+    lump=lump+0.0150*bell(ring,1.35,0.42)*smooth((ez+0.002)/0.014)+0.0040*bell(ring,1.45,0.3)
+    lump=lump-0.0085*bell(x,0.165,0.022)*bell(arc,1.25,0.32)
+    lump=lump+0.0050*head*bell(k,0.30,0.16)*(if cs<0.0 {1.0f64}else{0.0})
+    let show=if cs>0.0 {1.0}else{1.0-head*smooth((k-0.42)/0.2)}
+    let out=p3(0.0,y/(w*w+0.00001),z/(top*top+0.00001)).unit().mul(lump*show)
+    p3(x,y,z).add(out)
+}
+const BODY_COLS:u64=97
+const BODY_ROWS:u64=301
+fn Skin.body(mut k:Skin) {
+    let base=k.verts.len()
+    // The belly column is doubled so its texture can part there.
+    let cols:u64=BODY_COLS
+    let rows:u64=BODY_ROWS
+    for r in 0..rows {
+        let i=r.to_f64()
+        let x=if r<110 {
+            let t=i/110.0
+            0.21*(0.55*t+0.45*t*t)
+        }else if r<240 {0.21+0.34*(i-110.0)/130.0}else{0.55+0.38*(i-240.0)/60.0}
+        let rig=bind_at(JF,x)
+        let head=headness(x)
+        // True arc length keeps spots and scales round on every section.
+        let arc=0.0
+        let past=trout_at(x,0.0)
+        let half:[f64;49]=[0.0;49]
+        for j in 1..49 {
+            let p=trout_at(x,j.to_f64()*6.2831853/96.0)
+            arc=arc+p.sub(past).norm()
+            half[j]=arc
+            past=p
+        }
+        for i in 0..cols {
+            let left=i<=48
+            let j=if left {i}else{i-1}
+            let th=j.to_f64()*6.2831853/96.0
+            let along=if left {half[j]}else{-half[96-j]}
+            let low=(-c(th)).max(0.0)
+            let inner=head*smooth((low-0.44)/0.16)
+            let m=husk_at(x,th)
+            let delay=clamp(0.5+0.95*noise(x*11.0,th*1.4)+0.25*noise(x*37.0,th*5.0))
+            k.verts.push(Vert {f:trout_at(x,th),m,kind:0.0,aux:inner,a:rig.a,b:rig.b,w:rig.w,delay,tex:p3(x,along,c(th))})
+        }
+    }
+    k.lattice(base,rows,cols,true)
+}
+
+// Lower jaw, with the hooked kype of an old cock fish.
+const HINGE_F:P3=P3 {x:0.152,y:0.0,z:-0.040}
+const HINGE_M:P3=P3 {x:0.200,y:0.0,z:-0.040}
+fn mandible(x:f64,th:f64)->P3 {
+    let w=curve(BX,BW,x+0.002)*0.94*(clamp((x-0.002)/0.012)).sqrt()
+    let line=-gape(x)-0.0012
+    let low=curve(BX,BB,x)
+    let cs=c(th)
+    let side=if s(th)<0.0 {-1.0f64}else{1.0}
+    let y=w*side*s(th).abs().pow(0.86)
+    let hook=0.021*bell(x,0.006,0.015)
+    let z=if cs>0.0 {line-0.017*smooth((cs-0.42)/0.5)*smooth(x/0.03)}else{line-(low+line+0.004).max(0.004)*(-cs)}
+    p3(x-0.006*bell(x,0.004,0.012),y,z+hook)
+}
+fn chin(xf:f64,th:f64)->P3 {
+    let x=stretch(xf)
+    let w=curve(MX,MW,x+0.003)*0.93*(clamp((xf-0.002)/0.012)).sqrt()
+    let line=-curve(MX,MB,x)-0.001
+    let cs=c(th)
+    let side=if s(th)<0.0 {-1.0f64}else{1.0}
+    let y=w*side*s(th).abs().pow(0.80)
+    let deep=0.033+0.018*smooth(xf/0.06)
+    let lip=0.0045*bell(cs,0.12,0.2)*(1.0-smooth((xf-0.08)/0.04))
+    let z=if cs>0.0 {line-0.020*smooth((cs-0.42)/0.5)*smooth(xf/0.03)}else{line-deep*(-cs)}
+    p3(x-lip,y*(1.0+lip*8.0),z)
+}
+fn Skin.jaw(mut k:Skin) {
+    let base=k.verts.len()
+    for r in 0..58 {
+        let t=r.to_f64()/57.0
+        let x=0.002+0.212*(0.35*t+0.65*t*t)
+        for j in 0..48 {
+            let th=j.to_f64()*6.2831853/48.0
+            let cs=c(th)
+            let inner=smooth((cs-0.36)/0.18)
+            let f=mandible(x,th)
+            k.verts.push(Vert {f,m:chin(x,th),kind:0.0,aux:inner,a:12.0,b:12.0,delay:0.4,tex:p3(x,f.y+0.3,-0.42-0.4*(-cs).max(0.0))})
+        }
+    }
+    k.lattice(base,58,48,true)
+    // Skin stretched across the corner of the mouth, half on each jaw.
+    for side in [-1.0f64,1.0] {
+        let start=k.verts.len()
+        for r in 0..18 {
+            let x=0.066+0.100*r.to_f64()/17.0
+            let xm=stretch(x)
+            for j in 0..9 {
+                let v=j.to_f64()/8.0
+                let tuck=0.004*s(v*3.14159265)
+                let f=p3(x,side*(curve(BX,BW,x)*0.90-tuck),-gape(x)-0.001)
+                let m=p3(xm,side*(curve(MX,MW,xm)*0.90-tuck),-curve(MX,MB,xm))
+                let out=p3(0.0,side,-0.15)
+                k.verts.push(Vert {f,m,hint:out,kind:3.0,aux:v,a:0.0,b:12.0,w:v,delay:0.4,tex:p3(x,v,0.0)})
+            }
+        }
+        k.lattice(start,18,9,false)
+        for i in start..k.verts.len() {
+            k.verts[i].n=p3(0.0,side,0.0).mul(0.001)
+            k.verts[i].q=p3(0.0,side,0.0).mul(0.001)
+        }
+        k.maxilla(side)
+    }
+}
+// The bony plate over the upper lip swings forward as the mouth opens.
+fn Skin.maxilla(mut k:Skin,side:f64) {
+    let base=k.verts.len()
+    for r in 0..25 {
+        let t=r.to_f64()/24.0
+        let x=0.018+0.132*t
+        let xm=stretch(x)
+        let fat=(t*(1.0-t)*4.0).max(0.0).pow(0.42)*(0.62+0.5*t)
+        let zf=-gape(x)-0.001-0.007*t*t
+        let zm=-curve(MX,MB,xm)+0.004
+        for j in 0..12 {
+            let a=j.to_f64()*6.2831853/12.0
+            let f=p3(x,side*(curve(BX,BW,x)*0.965+0.002+0.0032*fat*c(a)),zf+0.0088*fat*s(a))
+            let m=p3(xm,side*(curve(MX,MW,xm)*0.93+0.004*fat*c(a)),zm+0.006*fat*s(a))
+            k.verts.push(Vert {f,m,hint:p3(0.0,side*c(a),s(a)),kind:0.0,a:0.0,b:12.0,w:0.30*t,delay:0.5,tex:p3(x,side*(0.3+0.006*s(a)),-0.36)})
+        }
+    }
+    k.lattice(base,25,12,true)
+}
+// Positions spaced evenly along the lip, from the midline outwards.
+fn lip_station(xs:[f64],ws:[f64],from:f64,target:f64)->f64 {
+    let x=from
+    let y=0.0
+    let run=0.0
+    for _ in 0..900 {
+        let nx=x+0.0002
+        let ny=curve(xs,ws,nx)
+        run=run+((nx-x)*(nx-x)+(ny-y)*(ny-y)).sqrt()
+        x=nx
+        y=ny
+        if run>=target { break }
+    }
+    x
+}
+// Needle teeth on the fish. The other shape has a full set of human ones.
+fn Skin.teeth(mut k:Skin) {
+    for jaw in 0..2 {
+        for i in 0..9 {
+            let run=i.to_f64()+0.5
+            let xf=lip_station(BX,BW,0.0,run*0.0125+0.004)
+            let xm=lip_station(MX,MW,0.055,run*0.0122)
+            for side in [-1.0f64,1.0] {
+                let lower=jaw==1
+                let dir=if lower {1.0f64}else{-1.0}
+                let inset=if lower {0.80f64}else{0.84}
+                let hook=if lower {0.019*bell(xf,0.006,0.012)}else{0.0}
+                let cf=p3(xf+0.004,side*curve(BX,BW,xf)*inset,-gape(xf)+hook-dir*0.001)
+                let cm=p3(xm+0.007,side*curve(MX,MW,xm)*inset,-curve(MX,MB,xm)-dir*0.003)
+                // Lay the wide face of each crown along the arch.
+                let dw=curve(MX,MW,xm+0.002)-curve(MX,MW,(xm-0.002).max(0.055))
+                let along=p3(0.004,side*dw,0.0).unit()
+                let across=p3(-along.y,along.x,0.0)
+                let molar=smooth((i.to_f64()-3.5)/2.0)
+                let tall=(0.0175-0.0045*molar)*(if i==2 {1.13f64}else{1.0})*(if lower {0.86f64}else{1.0})
+                let wide=if lower && i<2 {0.0046f64}else{0.0058}
+                let base=k.verts.len()
+                for r in 0..7 {
+                    let t=r.to_f64()/6.0
+                    let cap=if r==6 {0.0f64}else if r==5 {0.80}else{1.0}
+                    let crown=(0.72+0.28*smooth(t/0.6))*cap
+                    let thin=mix(0.0044,mix(0.0020,0.0042,molar),t)*cap
+                    let lift=if r==6 {0.985f64}else{t}
+                    let point=0.0017*(1.0-t)*(1.0-t*0.3)
+                    for j in 0..10 {
+                        let a=j.to_f64()*0.6283185
+                        let sq=(c(a).abs().pow(3.0)+s(a).abs().pow(3.0)).pow(-0.3333)
+                        let f=cf.add(p3(point*c(a)+0.0025*t*t,point*s(a),dir*0.0074*t))
+                        let m=cm.add(along.mul(wide*crown*sq*c(a))).add(across.mul(thin*sq*s(a))).add(p3(0.0,0.0,dir*tall*lift))
+                        let out=along.mul(c(a)).add(across.mul(s(a))).add(p3(0.0,0.0,if r>4 {dir}else{0.0}))
+                        let bone=if lower {12.0f64}else{0.0}
+                        k.verts.push(Vert {f,m,hint:out,kind:4.0,aux:t,a:bone,b:bone,delay:clamp(0.2+0.09*i.to_f64()),tex:p3(run+20.0*jaw.to_f64(),side,t)})
+                    }
+                }
+                k.lattice(base,7,10,true)
+            }
+        }
+    }
+    let base=k.verts.len()
+    for r in 0..16 {
+        let t=r.to_f64()/15.0
+        let fat=(t*(1.02-t)*4.0).max(0.0).pow(0.5)
+        for j in 0..14 {
+            let a=j.to_f64()*6.2831853/14.0
+            let dip=-0.004*bell(c(a),1.0,0.5)*bell(s(a),0.0,0.35)
+            let f=p3(0.045+0.075*t,0.012*fat*s(a),-gape(0.045+0.075*t)-0.011+0.004*fat*c(a))
+            let x=0.082+0.115*t
+            let m=p3(x,0.030*fat*s(a),-curve(MX,MB,x)-0.016+0.009*fat*c(a)+dip*fat+0.006*s(t*3.1))
+            k.verts.push(Vert {f,m,hint:p3(0.0,s(a),c(a)),kind:3.0,aux:-1.0,a:12.0,b:12.0,delay:0.3,tex:p3(x,m.y,0.0)})
+        }
+    }
+    k.lattice(base,16,14,true)
+}
+fn aim(axis:P3,u:f64,v:f64,w:f64)->P3 {
+    let z=axis.unit()
+    let x=p3(0.0,0.0,1.0).cross(z).unit()
+    let y=z.cross(x)
+    x.mul(u).add(y.mul(v)).add(z.mul(w))
+}
+fn Skin.eyes(mut k:Skin) {
+    for i in 0..2 {
+        let side=if i==0 {1.0f64}else{-1.0}
+        let base=k.verts.len()
+        for r in 0..22 {
+            let p=3.14159265*r.to_f64()/21.0
+            for j in 0..32 {
+                let a=j.to_f64()*6.2831853/32.0
+                let u=p3(s(p)*c(a),s(p)*s(a),c(p))
+                // A slight corneal bulge catches the highlight.
+                let bulge=1.0+0.07*smooth((u.z-0.72)/0.2)
+                let f=p3(EYE_F.x,side*EYE_F.y,EYE_F.z).add(aim(p3(-0.20,side,0.10),u.x,u.y,u.z).mul(0.0163*bulge))
+                let m=p3(EYE_M.x,side*EYE_M.y,EYE_M.z).add(aim(p3(-1.0,side*0.42,0.02),u.x,u.y,u.z).mul(0.0212*bulge))
+                let bone=(EYE+i).to_f64()
+                k.verts.push(Vert {f,m,n:aim(p3(-0.20,side,0.10),u.x,u.y,u.z),q:aim(p3(-1.0,side*0.42,0.02),u.x,u.y,u.z),kind:2.0,a:bone,b:bone,delay:0.5,tex:u,hint:aim(p3(-0.20,side,0.10),u.x,u.y,u.z)})
+            }
+        }
+        k.lattice(base,22,32,true)
+    }
+}
+
+// Unpaired fins are single sheets of rays. On the biped the dorsal becomes a
+// ragged row of spines and the others shrivel.
+@derive(Copy)
+struct Fin { from:f64,to:f64,high:f64,rake:f64,tip:f64,below:bool=false,id:f64=0.0,rays:f64=12.0,crest:f64=0.02 }
+fn Skin.fin(mut k:Skin,fin:Fin) {
+    let base=k.verts.len()
+    for i in 0..41 {
+        let a=i.to_f64()/40.0
+        let x=mix(fin.from,fin.to,a)
+        let rig=bind_at(JF,x)
+        let shape=(a/0.16).min(1.0).pow(0.6)*mix(1.0,fin.tip,smooth(a))
+        let ray=a*fin.rays
+        let near=(ray-ray.round()).abs()*2.0
+        let xm=stretch(x)
+        let dir=if fin.below {-1.0f64}else{1.0}
+        for j in 0..13 {
+            let b=j.to_f64()/12.0
+            let root=if fin.below {-curve(BX,BB,x)}else{curve(BX,BT,x)}
+            let rootm=if fin.below {-curve(MX,MB,xm)}else{curve(MX,MT,xm)+0.006}
+            let up=fin.high*shape*b
+            let f=p3(x+fin.rake*up+fin.rake*0.35*up*b,0.0,root*0.965+dir*up)
+            let torn=1.0-0.62*near*smooth(b/0.5)
+            let rise=fin.crest*(0.55+0.45*s(a*3.14159265))*b*torn
+            let m=p3(xm+0.45*rise,0.0,rootm*0.94+dir*rise)
+            k.verts.push(Vert {f,m,n:p3(0.0,0.0001,0.0),q:p3(0.0,0.0001,0.0),kind:1.0,aux:b,a:rig.a,b:rig.b,w:rig.w,delay:0.3+0.4*a,tex:p3(ray,a,fin.id)})
+        }
+    }
+    k.lattice(base,41,13,false)
+}
+fn Skin.tail_fin(mut k:Skin) {
+    let base=k.verts.len()
+    for i in 0..49 {
+        let a=i.to_f64()/24.0-1.0
+        for j in 0..15 {
+            let b=j.to_f64()/14.0
+            let long=0.098+0.020*a.abs().pow(2.0)-0.012*smooth((a.abs()-0.9)/0.1)
+            let f=p3(0.898+long*b,0.0,a*(0.045+0.072*b.pow(0.8)*(0.75+0.25*b)))
+            let m=p3(1.285+0.13*b*(1.0-0.5*(s(a*21.0)).abs()*b),0.0,a*(0.008+0.034*b))
+            let rig=bind_at(JF,0.90+0.06*b)
+            k.verts.push(Vert {f,m,n:p3(0.0,0.0001,0.0),q:p3(0.0,0.0001,0.0),kind:1.0,aux:b,a:rig.a,b:rig.b,w:rig.w,delay:0.6,tex:p3((a+1.0)*9.5,0.5+0.5*a,4.0)})
+        }
+    }
+    k.lattice(base,49,15,false)
+}
+
+// Rest layout of a limb. The fish keeps every joint folded at the fin root.
+@derive(Copy)
+struct Limb { root:P3,mid:P3,end:P3,seed:P3,dir:P3,across:P3 }
+fn arm_rest(side:f64)->Limb {
+    let dir=p3(0.766,side*0.643,0.0)
+    let root=p3(0.445,side*0.142,0.004)
+    Limb {root,mid:root.add(dir.mul(0.33)),end:root.add(dir.mul(0.67)),seed:p3(0.222,side*0.052,-0.066),dir,across:p3(-0.643,side*0.766,0.0)}
+}
+fn leg_rest(side:f64)->Limb {
+    let dir=p3(0.9965,side*0.083,0.0)
+    let root=p3(0.872,side*0.060,-0.004)
+    Limb {root,mid:root.add(dir.mul(0.40)),end:root.add(dir.mul(0.80)),seed:p3(0.500,side*0.022,-0.104),dir,across:p3(0.0,side,0.0)}
+}
+// The fin fans in rest space: ray direction and length for a in 0..1.
+fn fan_fish(side:f64,arm:bool,a:f64)->P3 {
+    let along=if arm {p3(0.80,side*0.50,-0.33).unit()}else{p3(0.86,side*0.30,-0.42).unit()}
+    let open=if arm {p3(-0.42,side*0.22,-0.68).unit()}else{p3(-0.40,side*0.34,-0.52).unit()}
+    let q=0.62-1.02*a
+    let long=(if arm {0.132}else{0.098})*(1.0-0.42*a.pow(1.25))
+    along.mul(c(q)).add(open.mul(s(q))).mul(long)
+}
+fn digit_root(l:Limb,arm:bool,j:u64)->P3 {
+    let i=j.to_f64()
+    if arm {
+        if j==0 { return l.end.add(l.dir.mul(0.028)).add(l.across.mul(0.024)) }
+        return l.end.add(l.dir.mul(0.094-0.004*(i-2.0)*(i-2.0))).add(l.across.mul(0.034-0.0205*(i-0.4)))
+    }
+    l.end.add(p3(0.030,0.0,-0.085)).add(l.across.mul(0.030-0.015*i))
+}
+fn digit_dir(l:Limb,arm:bool,j:u64)->P3 {
+    let turns=[0.88f64,0.20,0.05,-0.09,-0.27]
+    let a=turns[j]*(if arm {1.0}else{0.8})
+    let along=if arm {l.dir}else{p3(0.20,0.0,-0.98)}
+    along.mul(c(a)).add(l.across.mul(s(a)))
+}
+fn digit_len(arm:bool,j:u64)->f64 {
+    let hand=[0.115f64,0.188,0.212,0.196,0.150]
+    if arm {hand[j]}else{hand[j]*0.72}
+}
+fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64,hold:f64) {
+    let ts=[0.0f64,0.05,0.12,0.20,0.28,0.335,0.42,0.52,0.62,0.665,0.70,0.735,0.765]
+    let wide=[0.050f64,0.052,0.043,0.033,0.028,0.027,0.034,0.027,0.0185,0.0185,0.029,0.040,0.034]
+    let deep=[0.060f64,0.056,0.043,0.034,0.029,0.030,0.033,0.025,0.0155,0.0145,0.0145,0.0125,0.0080]
+    let ls=[0.0f64,0.08,0.18,0.28,0.36,0.40,0.45,0.53,0.62,0.72,0.79,0.82,0.84]
+    let lw=[0.066f64,0.066,0.055,0.042,0.034,0.036,0.034,0.034,0.026,0.0185,0.0205,0.020,0.008]
+    let ld=[0.072f64,0.070,0.060,0.046,0.038,0.041,0.040,0.044,0.030,0.0195,0.0250,0.024,0.008]
+    let long=if arm {0.765}else{0.84}
+    let joint=if arm {0.33}else{0.40}
+    let ankle=if arm {0.67}else{0.80}
+    let base=k.verts.len()
+    let up=p3(0.0,0.0,1.0)
+    for r in 0..72 {
+        // A rounded cap buries the open end in the body.
+        let t=(long+0.05)*r.to_f64()/71.0-0.05
+        let dome=if t<0.0 {(1.0-t*t/0.0025).max(0.0).sqrt()}else{1.0}
+        let e=dome*(if arm {curve(ts,wide,t)}else{curve(ls,lw,t)})
+        let n=dome*(if arm {curve(ts,deep,t)}else{curve(ls,ld,t)})
+        // Weights ease across each joint so elbows and knees fold smoothly.
+        let rig=if t<0.10 {Bind {a:hold,b:first.to_f64(),w:smooth((t+0.012)/0.10)}}
+            else if t<0.5*(joint+ankle) {Bind {a:first.to_f64(),b:(first+1).to_f64(),w:smooth((t-joint)/0.07+0.5)}}
+            else {Bind {a:(first+1).to_f64(),b:(first+2).to_f64(),w:smooth((t-ankle)/0.05+0.5)}}
+        let calf=if arm {0.0}else{0.014*bell(t,0.52,0.07)}
+        let cord=0.0030*smooth((t-0.1)/0.1)
+        for j in 0..20 {
+            let a=j.to_f64()*0.31415927
+            let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)
+            let radial=l.across.mul((e+sinew)*c(a)).add(up.mul((n+sinew)*s(a)+calf))
+            let m=l.root.add(l.dir.mul(t)).add(radial)
+            let f=l.seed.add(radial.mul(0.02))
+            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:clamp(t*0.9),tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
+        }
+    }
+    k.lattice(base,72,20,true)
+}
+fn digit_bone(arm:bool,first:u64,j:u64,part:u64)->f64 { if arm {(first+3+2*j+part).to_f64()}else{(first+2).to_f64()} }
+fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
+    for j in 0..5 {
+        let a=j.to_f64()/4.0
+        let ray=fan_fish(side,arm,a)
+        let base=k.verts.len()
+        let root=digit_root(l,arm,j)
+        let dir=digit_dir(l,arm,j)
+        let long=digit_len(arm,j)
+        let across=p3(0.0,0.0,1.0).cross(dir).unit()
+        let up=dir.cross(across)
+        for r in 0..26 {
+            let t=r.to_f64()/25.0
+            let nail=smooth((t-0.80)/0.05)
+            let knuckle=0.0028*(bell(t,0.03,0.07)+bell(t,0.45,0.055)+0.7*bell(t,0.72,0.05))
+            let radius=(0.0098-0.0034*t+knuckle)*(1.0-0.42*nail)*(1.0-smooth((t-0.80)/0.2)).max(0.03)
+            let hook=-0.020*nail*(t-0.8)*5.0
+            for i in 0..10 {
+                let q=i.to_f64()*0.6283185
+                let radial=across.mul(c(q)).add(up.mul(s(q)))
+                let m=root.add(dir.mul(long*(-0.10+1.10*t))).add(radial.mul(radius)).add(p3(0.0,0.0,hook))
+                let f=l.seed.add(ray.mul(0.04+0.90*t)).add(radial.mul(0.0011*(1.0-t*0.7)))
+                k.verts.push(Vert {f,m,hint:radial,kind:if nail>0.5 {6.0}else{7.0},aux:0.8+0.2*t,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j,1),w:smooth((t-0.45)/0.12+0.5),delay:0.35+0.4*t,tex:p3(0.90+t*0.1,q*0.02+j.to_f64()*0.1,s(q))})
+            }
+        }
+        k.lattice(base,26,10,true)
+    }
+    // Fin membrane, later the webbing. Each strip hangs between two digits.
+    for j in 0..4 {
+        let base=k.verts.len()
+        for i in 0..9 {
+            let u=i.to_f64()/8.0
+            let a=(j.to_f64()+u)/4.0
+            let ray=fan_fish(side,arm,a)
+            for r in 0..15 {
+                let b=r.to_f64()/14.0
+                let web=(if j==0 {0.42f64}else{0.60})*(1.0-0.42*4.0*u*(1.0-u)*b)
+                let p=digit_root(l,arm,j).add(digit_dir(l,arm,j).mul(digit_len(arm,j)*b*web))
+                let q=digit_root(l,arm,j+1).add(digit_dir(l,arm,j+1).mul(digit_len(arm,j+1)*b*web))
+                let m=p.lerp(q,u)
+                let f=l.seed.add(ray.mul(b))
+                let far=if b*web>0.45 {1u64}else{0u64}
+                k.verts.push(Vert {f,m,kind:1.0,aux:b,a:digit_bone(arm,first,j,far),b:digit_bone(arm,first,j+1,far),w:u,delay:0.5,tex:p3(a*13.0,a,if arm {5.0}else{6.0}),hint:p3(0.0,side,0.35)})
+            }
+        }
+        k.lattice(base,9,15,false)
+    }
+}
+fn Skin.foot(mut k:Skin,l:Limb,first:u64) {
+    let base=k.verts.len()
+    for r in 0..14 {
+        let t=r.to_f64()/13.0
+        let at=l.end.add(p3(0.004+0.026*t,0.0,0.030-0.125*t))
+        let round=(clamp((t+0.02)*5.0)*clamp((1.04-t)*6.0)).sqrt()
+        for j in 0..14 {
+            let a=j.to_f64()*0.44879895
+            let radial=p3(-(0.024-0.013*t)*round*s(a),(0.018+0.020*t)*round*c(a),0.0)
+            k.verts.push(Vert {f:l.seed,m:at.add(radial),hint:p3(-s(a),c(a),0.0),kind:7.0,aux:0.8,a:(first+2).to_f64(),b:(first+2).to_f64(),delay:0.7,tex:p3(0.9+0.1*t,a*0.03,s(a))})
+        }
+    }
+    k.lattice(base,14,14,true)
+}
+
+// Ribbed conduits leave the gills, loop clear of the shoulder and re-enter
+// between the vertebrae.
+fn Skin.conduit(mut k:Skin,side:f64,i:u64) {
+    let q=i.to_f64()
+    let pts=[p3(0.225+0.020*q,side*0.058,0.030+0.022*q),p3(0.270+0.02*q,side*(0.100+0.012*q),0.088+0.022*q),p3(0.42+0.05*q,side*(0.098-0.018*q),0.150+0.010*q),p3(0.60+0.075*q,side*0.036,0.085)]
+    let base=k.verts.len()
+    for r in 0..90 {
+        let t=r.to_f64()/89.0
+        let u=1.0-t
+        let at=pts[0].mul(u*u*u).add(pts[1].mul(3.0*u*u*t)).add(pts[2].mul(3.0*u*t*t)).add(pts[3].mul(t*t*t))
+        let dir=pts[1].sub(pts[0]).mul(u*u).add(pts[2].sub(pts[1]).mul(2.0*u*t)).add(pts[3].sub(pts[2]).mul(t*t)).unit()
+        let a1=p3(0.0,side,0.0).cross(dir).unit()
+        let a2=dir.cross(a1)
+        let rib=0.5+0.5*c(t*6.2831853*22.0)
+        let radius=(0.0092-0.0012*q)*(0.80+0.34*rib)*(1.0+0.5*bell(t,0.0,0.07)+0.5*bell(t,1.0,0.07))
+        let rig=bind_at(JM,at.x)
+        for j in 0..10 {
+            let a=j.to_f64()*0.6283185
+            let radial=a1.mul(c(a)).add(a2.mul(s(a)))
+            let f=p3(0.24+0.12*t,side*0.022,0.02).add(radial.mul(0.0008))
+            k.verts.push(Vert {f,m:at.add(radial.mul(radius)),hint:radial,kind:5.0,aux:rib,a:rig.a,b:rig.b,w:rig.w,delay:0.55+0.4*t,tex:p3(t*6.0,a*0.01,0.0)})
+        }
+    }
+    k.lattice(base,90,10,true)
+}
+fn creature()->Skin {
+    let k=Skin.new()
+    k.body()
+    k.jaw()
+    k.teeth()
+    k.eyes()
+    k.fin(Fin {from:0.395,to:0.530,high:0.092,rake:0.62,tip:0.42,id:0.0,rays:13.0,crest:0.105})
+    k.fin(Fin {from:0.738,to:0.768,high:0.040,rake:1.50,tip:0.9,id:1.0,rays:5.0,crest:0.045})
+    k.fin(Fin {from:0.655,to:0.735,high:0.082,rake:0.60,tip:0.38,below:true,id:2.0,rays:10.0,crest:0.020})
+    k.tail_fin()
+    for i in 0..2 {
+        let side=if i==0 {1.0f64}else{-1.0}
+        let arm=arm_rest(side)
+        let leg=leg_rest(side)
+        let hand=if i==0 {ARM_L}else{ARM_R}
+        let foot=if i==0 {LEG_L}else{LEG_R}
+        k.tube(arm,true,hand,3.0)
+        k.digits(arm,side,true,hand)
+        k.tube(leg,false,foot,5.0)
+        k.digits(leg,side,false,foot)
+        k.foot(leg,foot)
+        k.conduit(side,0)
+        k.conduit(side,1)
+    }
+    k.finish()
+    move k
+}

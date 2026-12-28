@@ -2,6 +2,8 @@ namespace winter
 
 // 1 and 2 are geometry buffers. Textures 1/2 are procedural materials,
 // 3 is light-space depth, 4/5 cache the banks and 6/7 include the stream.
+// Buffers 3/4 hold the trout and 5 its spray. Textures 8/9 are the trout on its
+// own, for refraction, and 10 is the shadow it casts on itself.
 struct Renderer {
     stage:u32=0
     offset:u64=0
@@ -12,7 +14,15 @@ struct Renderer {
     count:u32=0
     width:u32=0
     height:u32=0
+    body:u32=0
+    seen:View=View {}
+    zoom:f64=0.0
 }
+const DROPLETS:u32=2400
+// What to show: the camera, its zoom and where the story has reached. A
+// negative time leaves the stage empty.
+@derive(Copy)
+struct Shot { view:View=View {},zoom:f64=1.0,close:bool=false,story:f64=-1.0,gloom:f64=0.0 }
 fn Renderer.new() -> Renderer {
     Renderer { vertices:std.bytes.Bytes.new(),indices:std.bytes.Bytes.new() }
 }
@@ -20,10 +30,11 @@ fn Renderer.static_draw(r:Renderer,mut g:web.GpuBuf) {
     g.indexed(2,0,r.first)
     g.indexed(2,r.last,r.count-r.last)
 }
-fn attribs(mut g:web.GpuBuf) {
-    g.bind_attrib(1,0,3,20,0)
-    g.bind_attrib(1,1,2,20,12)
+fn attribs_from(mut g:web.GpuBuf,id:u32) {
+    g.bind_attrib(id,0,3,20,0)
+    g.bind_attrib(id,1,2,20,12)
 }
+fn attribs(mut g:web.GpuBuf) { attribs_from(mut g,1) }
 fn upload(mut g:web.GpuBuf,id:u32,src:std.bytes.Bytes,offset:u64) -> u64 {
     let end=if offset+2097152<src.len(){offset+2097152}else{src.len()}
     g.update_buffer(id,offset.to_u32(),src.view_range(offset,end))
@@ -66,6 +77,23 @@ fn Renderer.prepare(mut r:Renderer,mut g:web.GpuBuf) {
         g.create_frag_program(3,post_frag())
         r.stage=4
     } else if r.stage==4 {
+        let k=creature()
+        r.body=k.tris.len().to_u32()
+        let packed=k.pack()
+        let ids=std.bytes.Bytes.with_capacity(k.tris.len()*4)
+        for id in k.tris { ids.push_u32_le(id) }
+        g.create_buffer(3,packed.view_of(),false)
+        g.reserve_buffer(4,ids.len().to_u32(),true)
+        g.update_buffer(4,0,ids.view_of())
+        let drops=droplets()
+        g.create_buffer(5,drops.view_of(),false)
+        g.create_program(4,trout_vert(),trout_frag())
+        g.create_program(5,trout_vert(),stamp_frag())
+        g.create_program(6,trout_shadow_vert(),blank_frag())
+        g.create_program(7,spray_vert(),spray_frag())
+        r.stage=5
+    } else if r.stage==5 {
+        g.depth_target(5,10,0,1024,1024,true)
         g.depth_target(1,3,0,2048,2048,true)
         g.bind_fbo(1)
         g.viewport(0,0,2048,2048)
@@ -75,10 +103,102 @@ fn Renderer.prepare(mut r:Renderer,mut g:web.GpuBuf) {
         attribs(mut g)
         r.static_draw(mut g)
         g.bind_fbo(0)
-        r.stage=5
+        r.stage=6
     }
 }
-fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,cam:Camera,ev:web.FrameEvent,dirty:bool,time:f64) {
+fn droplets()->std.bytes.Bytes {
+    let out=std.bytes.Bytes.with_capacity(DROPLETS.to_u64()*120)
+    let seed:i64=90817
+    let corners=[-1.0f64,-1.0,1.0,-1.0,1.0,1.0,-1.0,-1.0,1.0,1.0,-1.0,1.0]
+    for _ in 0u32..DROPLETS {
+        let p=p3(rnd(mut seed),rnd(mut seed),rnd(mut seed))
+        for i in 0..6 {
+            push3(mut out,p)
+            out.push_u32_le(corners[2*i].to_f32().to_bits())
+            out.push_u32_le(corners[2*i+1].to_f32().to_bits())
+        }
+    }
+    move out
+}
+// Camera uniforms shared by every program that places geometry in the scene.
+@derive(Copy)
+struct Lensing { eye:P3=P3 {},view:[f32;16]=[0.0f32;16],sx:f32=1.0,sy:f32=1.0 }
+fn lensing(shot:Shot,w:f64,h:f64)->Lensing {
+    let v=shot.view
+    let a=c(v.yaw)
+    let b=s(v.yaw)
+    let cp=c(v.pitch)
+    let sp=s(v.pitch)
+    let f=2.0*zoom(1.0,29.0)*shot.zoom.sqrt()*(0.43+w/h*0.47).max(0.84).min(1.15)
+    let view:[f32;16]=[a.to_f32(),-b.to_f32(),0.0,0.0,(b*sp).to_f32(),(a*sp).to_f32(),cp.to_f32(),0.0,(b*cp).to_f32(),(a*cp).to_f32(),-sp.to_f32(),0.0,0.0,0.0,0.0,1.0]
+    Lensing {eye:View {dist:v.dist/shot.zoom.sqrt(),..v}.eye(),view,sx:(f*h/w).to_f32(),sy:f.to_f32()}
+}
+fn Lensing.send(l:Lensing,mut g:web.GpuBuf) {
+    g.uniform_3f("eye",l.eye.x.to_f32(),l.eye.y.to_f32(),l.eye.z.to_f32())
+    g.uniform_mat4("view",l.view)
+    g.uniform_2f("scale",l.sx,l.sy)
+}
+fn trout_attribs(mut g:web.GpuBuf) {
+    let at:u32=0
+    let sizes=[3u32,2,3,3,3,4,3]
+    for i in 0u32..7u32 {
+        g.bind_attrib(3,i,sizes[i.to_u64()],SKIN_STRIDE,at)
+        at+=sizes[i.to_u64()]*4
+    }
+}
+fn Pose.send(p:Pose,mut g:web.GpuBuf,time:f64) {
+    let q=p.grown
+    g.uniform_4fv("bones",p.bones)
+    g.uniform_4f("grown",q.body.to_f32(),q.arms.to_f32(),q.legs.to_f32(),q.head.to_f32())
+    g.uniform_2f("nerve",q.hoses.to_f32(),(4.0*q.body*(1.0-q.body)).to_f32())
+    g.uniform_3f("focus",p.focus.x.to_f32(),p.focus.y.to_f32(),p.focus.z.to_f32())
+    // The day's sun slides round to a lamp above and in front of the pool.
+    g.uniform_2f("slant",mix(0.55,-0.55,q.dread).to_f32(),mix(0.27,1.30,q.dread).to_f32())
+    g.uniform_1f("size",p.size.to_f32())
+    g.uniform_1f("time",time.to_f32())
+    g.uniform_1f("dread",q.dread.to_f32())
+}
+fn Renderer.cast(r:Renderer,mut g:web.GpuBuf,p:Pose,l:Lensing,time:f64) {
+    trout_attribs(mut g)
+    g.use_program(6)
+    p.send(mut g,time)
+    g.bind_fbo(5)
+    g.viewport(0,0,1024,1024)
+    g.depth_test(true,true)
+    g.indexed(4,0,r.body)
+    g.bind_fbo(4)
+    g.viewport(0,0,r.width,r.height)
+    g.depth_test(true,true)
+    g.clear_color(0.0,0.0,0.0,0.0)
+    g.use_program(4)
+    g.bind_texture(0,1,"field")
+    g.bind_texture(1,3,"shade")
+    g.bind_texture(2,10,"self")
+    p.send(mut g,time)
+    l.send(mut g)
+    g.indexed(4,0,r.body)
+}
+fn spray(mut g:web.GpuBuf,p:Pose,l:Lensing,t:f64,time:f64) {
+    g.use_program(7)
+    attribs_from(mut g,5)
+    l.send(mut g)
+    g.uniform_1f("time",time.to_f32())
+    g.uniform_1f("dread",p.grown.dread.to_f32())
+    for i in 0..SPLASHES {
+        let q=splash(t,i)
+        if q.age<=0.0 || q.age>2.4 { continue }
+        g.uniform_4f("burst",q.at.x.to_f32(),q.at.y.to_f32(),q.at.z.to_f32(),q.age.to_f32())
+        g.uniform_1f("power",q.power.to_f32())
+        g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
+    }
+    let wet=ramp(t,17.3,18.2)*mix(1.0,0.22,ramp(t,27.0,40.0))
+    if wet>0.0 {
+        g.uniform_4f("burst",p.focus.x.to_f32(),p.focus.y.to_f32(),p.focus.z.to_f32(),wet.to_f32())
+        g.uniform_1f("power",-1.0)
+        g.draw_arrays(web.GPU_TRIANGLES,0,420)
+    }
+}
+fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,dirty:bool,time:f64) {
     let ratio=ev.dpr.max(1.5).min((1500000.0/(ev.vw*ev.vh)).sqrt())
     let w=(ratio*ev.vw).round().max(1.0)
     let h=(ratio*ev.vh).round().max(1.0)
@@ -90,45 +210,71 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,cam:Camera,ev:web.FrameEvent,d
         r.height=height
         g.resize(w.to_f32(),h.to_f32(),1.0)
         let empty:Vec<u8>=[]
-        for i in 2u32..4u32 {
+        for i in 2u32..5u32 {
             g.create_texture_rgba(2*i,width,height,empty.view_of(),false,false)
             g.depth_target(i,2*i+1,2*i,width,height,false)
         }
+        g.bind_fbo(4)
+        g.depth_test(true,true)
+        g.clear_color(0.0,0.0,0.0,0.0)
     }
+    let l=lensing(shot,w,h)
+    let on_stage=shot.story>=0.0
+    let p=if on_stage {perform(shot.story,l.eye)}else{Pose {}}
+    p.grown.dread=shot.gloom
+    // Nothing to draw between the plunge and the leap.
+    let visible=on_stage && !(shot.story>14.2 && shot.story<16.5)
+    if visible { r.cast(mut g,p,l,time) }
     g.use_program(1)
     g.bind_texture(0,1,"field")
     g.bind_texture(1,2,"leaves")
     g.bind_texture(2,3,"shade")
     g.bind_texture(3,1,"bank")
+    g.bind_texture(4,if visible {8}else{2},"fishTex")
+    g.bind_texture(5,if visible {9}else{2},"fishDepth")
     g.viewport(0,0,width,height)
     attribs(mut g)
-    if dirty || resize {
-        let a=c(cam.yaw)
-        let b=s(cam.yaw)
-        let cp=c(cam.pitch)
-        let sp=s(cam.pitch)
-        let (x,y,z,dist)=if cam.close {(1.95f64,4.34f64,2.09f64,1.22f64)}else if cam.ice {(-0.95f64,8.77f64,1.38f64,3.18f64)}else{(0.0f64,9.0f64,1.6f64,9.85f64)}
-        let distance=dist/cam.zoom.sqrt()
-        let f=2.0*zoom(1.0,29.0)*cam.zoom.sqrt()*(0.43+w/h*0.47).max(0.84).min(1.15)
-        g.uniform_3f("eye",(x-distance*b*cp).to_f32(),(y-distance*a*cp).to_f32(),(z+distance*sp).to_f32())
-        let matrix:[f32;16]=[a.to_f32(),-b.to_f32(),0.0,0.0,(b*sp).to_f32(),(a*sp).to_f32(),cp.to_f32(),0.0,(b*cp).to_f32(),(a*cp).to_f32(),-sp.to_f32(),0.0,0.0,0.0,0.0,1.0]
-        g.uniform_mat4("view",matrix)
-        g.uniform_2f("scale",(f*h/w).to_f32(),f.to_f32())
+    if dirty || resize || shot.view!=r.seen || shot.zoom!=r.zoom {
+        r.seen=shot.view
+        r.zoom=shot.zoom
+        l.send(mut g)
         g.bind_fbo(2)
         g.depth_test(true,true)
-        g.clear_color(0.79,0.825,0.865,1.0)
+        g.clear_color(0.79,0.825,0.865,0.0)
         r.static_draw(mut g)
     }
     g.bind_fbo(3)
     g.blit(2,width,height)
-    g.bind_texture(3,4,"bank")
     g.depth_test(true,false)
+    if visible {
+        trout_attribs(mut g)
+        g.use_program(5)
+        p.send(mut g,time)
+        l.send(mut g)
+        g.bind_texture(4,8,"fishTex")
+        g.indexed(4,0,r.body)
+        g.use_program(1)
+        attribs(mut g)
+    }
+    g.bind_texture(3,4,"bank")
     g.uniform_1f("time",time.to_f32())
+    let ripple:(P3,f64)=if on_stage {wake_at(shot.story,p)}else{(P3 {},0.0f64)}
+    g.uniform_4f("wake",ripple.0.x.to_f32(),ripple.0.y.to_f32(),ripple.0.z.to_f32(),ripple.1.to_f32())
+    g.uniform_1f("present",if visible {1.0}else{0.0})
     g.indexed(2,r.first,r.last-r.first)
+    if on_stage { spray(mut g,p,l,shot.story,time) }
     g.bind_fbo(0)
     g.depth_test(false,false)
     g.use_program(3)
     g.bind_texture(0,6,"colorTex")
     g.bind_texture(1,7,"depthTex")
+    let dread=if shot.close {0.0}else{shot.gloom}
+    g.uniform_1f("dread",dread.to_f32())
+    if dread>0.0 {
+        let lamp=p3(POOL_X,POOL_Y,0.45)
+        l.send(mut g)
+        g.uniform_1f("time",time.to_f32())
+        g.uniform_3f("focus",lamp.x.to_f32(),lamp.y.to_f32(),lamp.z.to_f32())
+    }
     g.draw_fullscreen()
 }

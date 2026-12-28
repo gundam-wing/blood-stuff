@@ -4,7 +4,7 @@ namespace winter
 struct Camera { yaw:f64=0.0,pitch:f64=0.419,zoom:f64=1.0,close:bool=false,ice:bool=false }
 
 @derive(Copy,Eq)
-enum Msg { Live,Still,Play,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Wheel }
+enum Msg { Live,Still,Play,Trout,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Wheel }
 
 @derive(Copy)
 struct Touch { id:u32=0,x:f64=0.0,y:f64=0.0,down:bool=false }
@@ -27,6 +27,36 @@ struct State {
     lost:bool=false
     time:f64=0.0
     prev:f64=0.0
+    // Seconds into the trout's story, or negative before it enters.
+    story:f64=-1.0
+    follow:bool=true
+    // Cuts between viewpoints glide from the last one drawn.
+    from:View=View {}
+    glide:f64=1.0
+    // Night follows the story but never snaps, even when it is restarted.
+    gloom:f64=0.0
+}
+fn State.offstage(st:State)->bool { st.cam.close || st.cam.ice }
+fn Camera.view(cam:Camera)->View {
+    if cam.close { return View {at:p3(1.95,4.34,2.09),yaw:cam.yaw,pitch:cam.pitch,dist:1.22} }
+    if cam.ice { return View {at:p3(-0.95,8.77,1.38),yaw:cam.yaw,pitch:cam.pitch,dist:3.18} }
+    View {at:p3(0.0,9.0,1.6),yaw:cam.yaw,pitch:cam.pitch,dist:9.85}
+}
+// Dragging while following orbits around the trout instead of the ravine.
+fn State.view(st:State)->View {
+    let wide=st.cam.view()
+    let goal=wide
+    if st.follow && st.story>=0.0 && !st.offstage() {
+        let near=chase(st.story)
+        near.yaw+=st.cam.yaw
+        near.pitch=(near.pitch+st.cam.pitch-0.419).max(0.03).min(1.1)
+        goal=wide.toward(near,ramp(st.story,0.6,4.6))
+    }
+    if st.glide>=1.0 {goal}else{st.from.toward(goal,smooth(st.glide))}
+}
+fn State.glide_from_here(mut st:State) {
+    st.from=st.view()
+    st.glide=0.0
 }
 fn State.wake(mut st:State,mut cmds:web.Cmds<Msg>) {
     if !st.pending && st.live && !st.lost {
@@ -45,9 +75,23 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
         .Still => {st.live=false;st.one=Touch {};st.two=Touch {}}
         .Live => st.live=true
         .Play => st.animated=!st.animated
-        .Detail => st.cam=if st.cam.close {Camera {}}else{Camera {close:true,pitch:0.94,yaw:-0.46}}
-        .Reset => {st.cam=Camera {};st.hint=true}
-        .Ice => st.cam=if st.cam.ice {Camera {}}else{Camera {ice:true,pitch:0.105,yaw:-0.586}}
+        .Trout => {
+            if st.offstage() {st.glide=1.0}else{st.glide_from_here()}
+            st.cam=Camera {}
+            st.story=0.0
+            st.follow=true
+            st.animated=true
+            st.hint=false
+        }
+        .Detail => {st.glide=1.0;st.cam=if st.cam.close {Camera {}}else{Camera {close:true,pitch:0.94,yaw:-0.46}}}
+        .Reset => {
+            if st.offstage() {st.glide=1.0}else{st.glide_from_here()}
+            st.cam=Camera {}
+            st.story=-1.0
+            st.follow=false
+            st.hint=true
+        }
+        .Ice => {st.glide=1.0;st.cam=if st.cam.ice {Camera {}}else{Camera {ice:true,pitch:0.105,yaw:-0.586}}}
         .Plus => st.cam.zoom*=1.23
         .Minus => st.cam.zoom/=1.23
         .Wheel => {
@@ -100,12 +144,23 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
             let g=web.GpuBuf.new()
             let ready=st.ready
             let animate=st.animated && !st.cam.close
-            if st.renderer.stage<5 {
+            let chasing=st.follow && st.story>=0.0 && !st.offstage()
+            let night=if st.story<0.0 {0.0}else{growth(st.story).dread}
+            let gliding=st.glide<1.0 || (st.gloom-night).abs()>0.001
+            let pace=if chasing || gliding {12.0f64}else{30.0}
+            if st.renderer.stage<6 {
                 st.renderer.prepare(mut g)
-            }else if st.dirty || (animate && f.now_ms-st.prev>30.0) {
-                if animate {st.time+=((f.now_ms-st.prev)/1000.0).min(0.08)}
+            }else if st.dirty || ((animate || gliding) && f.now_ms-st.prev>pace) {
+                let step=((f.now_ms-st.prev)/1000.0).max(0.0).min(0.08)
+                if animate {
+                    st.time+=step
+                    if st.story>=0.0 {st.story+=step}else if st.follow {st.story=0.0}
+                }
+                if st.glide<1.0 {st.glide=(st.glide+step/2.4).min(1.0)}
+                st.gloom+=(night-st.gloom).max(-0.7*step).min(0.7*step)
                 st.prev=f.now_ms
-                st.renderer.frame(mut g,st.cam,f,st.dirty,st.time)
+                let shot=Shot {view:st.view(),zoom:st.cam.zoom,close:st.cam.close,story:st.story,gloom:st.gloom}
+                st.renderer.frame(mut g,shot,f,st.dirty,st.time)
                 st.ready=true
                 st.dirty=false
             }
@@ -113,7 +168,7 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
                 let bytes=g.to_vec()
                 cmds.gpu_owned("#scene",move bytes)
             }
-            if !st.ready || animate {st.wake(mut cmds)}
+            if !st.ready || animate || gliding {st.wake(mut cmds)}
             return ready!=st.ready
         }
         .Resize(_,_) => {st.dirty=true;st.wake(mut cmds)}
@@ -136,7 +191,7 @@ fn icon(mut v:web.View<Msg>,id:str,label:str,msg:Msg,path:str,pressed:bool,hide:
         v.id(id)
         v.aria_label(label)
         v.hidden(hide)
-        if msg==Msg.Detail || msg==Msg.Ice {v.attr("aria-pressed",flag(pressed))}
+        if msg==Msg.Detail || msg==Msg.Ice || msg==Msg.Trout {v.attr("aria-pressed",flag(pressed))}
         v.on_click(msg)
         v.svg("0 0 24 24") { v => v.svg_path(path) }
     }
@@ -174,7 +229,8 @@ fn draw(st:State,mut v:web.View<Msg>) {
             v.nav {v =>
                 v.id("tools")
                 v.hidden(!st.ready || !st.live)
-                icon(mut v,"play",if st.animated {"Pause water"}else{"Play water"},.Play,if st.animated {"M8 5v14M16 5v14"}else{"M7 5l11 7-11 7Z"},false,st.cam.close)
+                icon(mut v,"play",if st.animated {"Pause"}else{"Play"},.Play,if st.animated {"M8 5v14M16 5v14"}else{"M7 5l11 7-11 7Z"},false,st.cam.close)
+                icon(mut v,"trout","Follow the trout",.Trout,"M2.5 12c3-4.6 9-5.6 13.500-1.500L21.500 7c-1 3.300-1 6.700 0 10l-5.500-3.500C11.500 17.600 5.500 16.600 2.500 12ZM7 11h.010M10.500 8.700c1 2.100 1 4.500 0 6.600",st.follow && !st.offstage() && st.story>=0.0,false)
                 icon(mut v,"detail",if st.cam.close {"Return to the waterfall"}else{"View leaf litter up close"},.Detail,"M6 18C0 5 14 8 20 3c1 13-4 19-14 15ZM3 21l12-12M9 15l.2-4M12 12l4-.2",st.cam.close,false)
                 icon(mut v,"ice",if st.cam.ice {"Return to the waterfall"}else{"View the icicles up close"},.Ice,"M12 2v20M9 5l3 3 3-3M9 19l3-3 3 3M3.34 7l17.32 10M4.4 11.1l4.1-1.1-1.1-4.1M19.6 12.9L15.5 14l1.1 4.1M3.34 17l17.32-10M4.4 12.9L8.5 14l-1.1 4.1M19.6 11.1L15.5 10l1.1-4.1",st.cam.ice,false)
                 icon(mut v,"minus","Zoom out",.Minus,"M5 12h14",false,false)
