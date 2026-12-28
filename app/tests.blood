@@ -149,3 +149,15 @@ test "the story starts by itself, replays, and respects reduced motion" {
     let _=notify(mut calm,1,1,"1000,0,2,390,844,0",mut cmds)
     assert calm.ready && calm.story<0.0
 }
+
+test "wrists and ankles never thin to a thread while the limbs grow" {
+    let checked:u64=0
+    for v in creature().verts {
+        // Forearm, shin and foot must be near the stage the digits start from.
+        if v.kind==7.0 && v.aux>0.60 && v.aux<0.81 {
+            assert v.delay>0.36 && v.delay<0.50
+            checked+=1
+        }
+    }
+    assert checked>500
+}

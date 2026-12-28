@@ -601,8 +601,8 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64,hold:f64) {
             let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)
             let radial=l.across.mul((e+sinew)*c(a)).add(up.mul((n+sinew)*s(a)+calf))
             let m=l.root.add(l.dir.mul(t)).add(radial)
-            let f=l.seed.add(radial.mul(0.02))
-            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:clamp(t*0.9),tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
+            let f=l.seed.add(radial.mul(0.09))
+            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.20+0.32*t,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
         }
     }
     k.lattice(base,72,20,true)
@@ -629,7 +629,7 @@ fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
                 let radial=across.mul(c(q)).add(up.mul(s(q)))
                 let m=root.add(dir.mul(long*(-0.10+1.10*t))).add(radial.mul(radius)).add(p3(0.0,0.0,hook))
                 let f=l.seed.add(ray.mul(0.04+0.90*t)).add(radial.mul(0.0011*(1.0-t*0.7)))
-                k.verts.push(Vert {f,m,hint:radial,kind:if nail>0.5 {6.0}else{7.0},aux:0.8+0.2*t,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j,1),w:smooth((t-0.45)/0.12+0.5),delay:0.35+0.4*t,tex:p3(0.90+t*0.1,q*0.02+j.to_f64()*0.1,s(q))})
+                k.verts.push(Vert {f,m,hint:radial,kind:if nail>0.5 {6.0}else{7.0},aux:0.8+0.2*t,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j,1),w:smooth((t-0.45)/0.12+0.5),delay:0.42+0.25*t,tex:p3(0.90+t*0.1,q*0.02+j.to_f64()*0.1,s(q))})
             }
         }
         k.lattice(base,26,10,true)
@@ -664,7 +664,7 @@ fn Skin.foot(mut k:Skin,l:Limb,first:u64) {
         for j in 0..14 {
             let a=j.to_f64()*0.44879895
             let radial=p3(-(0.024-0.013*t)*round*s(a),(0.018+0.020*t)*round*c(a),0.0)
-            k.verts.push(Vert {f:l.seed,m:at.add(radial),hint:p3(-s(a),c(a),0.0),kind:7.0,aux:0.8,a:(first+2).to_f64(),b:(first+2).to_f64(),delay:0.7,tex:p3(0.9+0.1*t,a*0.03,s(a))})
+            k.verts.push(Vert {f:l.seed,m:at.add(radial),hint:p3(-s(a),c(a),0.0),kind:7.0,aux:0.8,a:(first+2).to_f64(),b:(first+2).to_f64(),delay:0.44,tex:p3(0.9+0.1*t,a*0.03,s(a))})
         }
     }
     k.lattice(base,14,14,true)
