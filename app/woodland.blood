@@ -1,0 +1,204 @@
+namespace winter
+
+// w measures distance into the bank. Check the whole collar against
+// neighbouring rows of the meandering rim, including the root flare.
+fn planting(y:f64,d:f64,w:f64,r:f64)->P3 {
+    let x=edge(y,d)
+    let pad=0.11+1.48*r
+    let back=w.max(pad)
+    for t in [-1.0f64,-0.5,0.0,0.5,1.0] {
+        let row=y+t*pad
+        let rim=edge(row,d)
+        back=back.max(d*(rim-x)+pad)
+        // At the upper falls some of the water mesh runs over low soil.
+        // In that reach stay beyond even the animated edge of the mesh.
+        if row>13.9 && row<28.65 {
+            back=back.max(d*(center(row)-x)+radius(row)+1.08+pad)
+        }
+    }
+    p3(x+d*back,y,ground(y,d,back))
+}
+
+fn tree(mut m:Mesh,mut seed:i64,y:f64,d:f64,w:f64,dx:f64,dy:f64,h:f64,r:f64,level:i64,tone:f64) {
+    let foot=planting(y,d,w,r)
+    let depth=0.13+0.54*r
+    limb(mut m,mut seed,foot.x,y,foot.z-depth,dx,dy,h+depth,r,level,tone)
+    if r<0.062 || y>17.0 {return}
+    // Buttress roots turn down into the litter along the local slope.
+    for i in 0..6 {
+        let a=i.to_f64()*2.40+tone*5.9
+        let span=r*(2.65+0.91*s(4.6*a))+0.14
+        let frame=Frame {}
+        let last=foot.add(p3(0.61*r*c(a),0.61*r*s(a),1.87*r))
+        let width=0.55*r
+        for j in 1..=6 {
+            let t=j.to_f64()/6.0
+            let reach=0.61*r+span*t
+            let row=y+s(a)*reach
+            let x=foot.x+c(a)*reach+0.14*r*s(9.0*t+a)
+            let inset=d*(x-edge(row,d))
+            if inset<width+0.035 {break}
+            let z=ground(row,d,inset)+r*(1.76*(1.0-t).pow(3.5)-0.24*t)
+            let next=r*(0.55-0.49*t)
+            m.segment(mut frame,last.x,last.y,last.z,width,tone,x,row,z,next)
+            last=p3(x,row,z)
+            width=next
+        }
+    }
+}
+
+// Tapered branch chains with progressively finer lateral shoots.
+fn limb(mut m:Mesh,mut seed: i64,px: f64,py: f64,pz: f64,dx: f64,dy: f64,dz: f64,r: f64,level: i64,tone: f64) {
+    let x = px
+    let y = py
+    let z = pz
+    let count: i64 = if level == 3 { 13 } else { 5 }
+    let step = 1.0/count.to_f64()
+    let len = (dx*dx+dy*dy+dz*dz).sqrt()
+    let az = 6.28*rnd(mut seed)
+    let last = if level==3 {r*1.31} else {r}
+    let frame = Frame {}
+    let cutoff=if py<7.0 {0.00125}else{0.0028}
+    let bend = if level==3 {0.025*len} else {0.11*len}
+    for i in 1..=count {
+        let k = i.to_f64()*step
+        let skew = len*step*(if level == 3 { 0.19 } else { 0.56 })
+        let ax = x
+        let ay = y
+        let az0 = z
+        // A slow bow in each leader, with a smaller change at the nodes.
+        let sweep=bend*(s(k*3.14)-s((k-step)*3.14))
+        x = x+dx*step+sweep*c(az)+skew*(rnd(mut seed)-0.5)
+        y = y+dy*step+sweep*s(az)+skew*(rnd(mut seed)-0.5)
+        z = z+dz*step+skew*(rnd(mut seed)-0.5)
+        let rad = r*(1.0-0.56*k-0.40*k*k)
+        if last > cutoff {
+            m.segment(mut frame,ax,ay,az0,last,tone,x,y,z,rad)
+        }
+        last = rad
+        if level > 0 && (level < 3 || i > 1) && rnd(mut seed) < 0.82 {
+            let a = az+i.to_f64()*2.4
+            let l = len*(0.17+0.19*rnd(mut seed))*(1.0-0.62*k)
+            let f = if level == 3 { 0.065 } else { 0.24 }
+            let roll = rnd(mut seed)
+            limb(mut m,mut seed,x,y,z,dx*f+l*s(a),dy*f+l*c(a),dz*f+l*(1.46*roll+0.08),rad*(0.30+0.18*roll),level-1,tone)
+        }
+    }
+}
+
+// The low sapling leans out of the bank, then turns up toward the light.
+// A cubic from the buried foot to the fork keeps both turns continuous.
+fn sapling_path(foot:P3,t:f64)->P3 {
+    let u=1.0-t
+    let a=foot.add(p3(-0.78,0.26,1.01))
+    let b=p3(-0.65,1.28,1.97)
+    let fork=p3(-0.93,2.23,3.22)
+    let arc=foot.mul(u*u*u).add(a.mul(3.0*u*u*t)).add(b.mul(3.0*u*t*t)).add(fork.mul(t*t*t))
+    // Small changes of growth direction between shoots, fading at each end.
+    arc.add(p3(0.042*s(12.0*t),0.051*s(16.0*t),0.028*s(19.0*t)).mul(4.0*t*u))
+}
+
+fn foreground_sapling(mut m:Mesh,mut seed:i64) {
+    let foot=planting(0.74,1.0,0.19,0.042).sub(p3(0.0,0.0,0.15))
+    let frame=Frame {}
+    let prev=foot
+    let radius=0.042
+    for i in 1..=32 {
+        let t=i.to_f64()/32.0
+        let next=sapling_path(foot,t)
+        let width=0.032-0.012*t+0.010*(1.0-t).pow(8.0)
+        m.segment(mut frame,prev.x,prev.y,prev.z,radius,0.28,next.x,next.y,next.z,width)
+        prev=next
+        radius=width
+    }
+    let fork=prev
+    let shoot=sapling_path(foot,0.6875)
+    limb(mut m,mut seed,fork.x,fork.y,fork.z,-0.54,0.95,3.41,0.016,3,0.73)
+    limb(mut m,mut seed,fork.x,fork.y,fork.z,-1.03,0.84,1.72,0.012,2,0.28)
+    limb(mut m,mut seed,shoot.x,shoot.y,shoot.z,0.12,0.78,2.21,0.008,2,0.71)
+    limb(mut m,mut seed,fork.x,fork.y,fork.z,-0.05,0.93,1.23,0.007,2,0.39)
+
+    // Isolate the small lateral shoots from the rest of the woodland scatter.
+    let buds:i64=71634
+    let side=sapling_path(foot,0.375)
+    limb(mut m,mut buds,side.x,side.y,side.z,-0.43,0.22,0.68,0.006,2,0.37)
+    let spur=sapling_path(foot,0.5625)
+    limb(mut m,mut buds,spur.x,spur.y,spur.z,-0.54,-0.06,0.16,0.004,1,0.31)
+}
+
+fn riverside(mut m:Mesh,mut seed:i64) {
+    // Two old trunks sharing the east rim, one leaning out over the chute.
+    tree(mut m,mut seed,9.82,1.0,0.64,-4.92,0.48,13.4,0.212,3,0.16)
+    tree(mut m,mut seed,9.32,1.0,1.23,0.36,0.64,15.1,0.364,3,0.26)
+    tree(mut m,mut seed,8.83,1.0,0.53,-0.71,0.31,10.7,0.087,3,0.75)
+    tree(mut m,mut seed,8.21,1.0,1.52,1.24,0.81,9.4,0.119,3,0.52)
+    tree(mut m,mut seed,8.84,1.0,0.41,-0.31,-0.44,6.4,0.039,3,0.27)
+    // Young stems on the opposite slope and the low east-bank thicket.
+    tree(mut m,mut seed,9.31,-1.0,0.57,0.61,0.43,8.1,0.050,3,0.91)
+    tree(mut m,mut seed,8.69,-1.0,0.82,-0.09,0.86,6.3,0.032,3,0.55)
+    tree(mut m,mut seed,5.21,1.0,0.21,-1.37,0.21,2.5,0.018,3,0.43)
+    tree(mut m,mut seed,5.34,1.0,0.22,-1.73,0.42,1.2,0.017,3,0.24)
+    tree(mut m,mut seed,5.14,1.0,0.27,-0.83,0.23,2.6,0.014,3,0.64)
+    tree(mut m,mut seed,3.78,1.0,0.22,-1.29,0.33,0.61,0.013,2,0.36)
+
+    foreground_sapling(mut m,mut seed)
+    tree(mut m,mut seed,4.36,1.0,0.18,-1.82,0.47,1.53,0.012,3,0.49)
+    tree(mut m,mut seed,4.42,1.0,0.26,-1.57,0.17,0.73,0.010,2,0.38)
+    // Fine understory on the west slope and around the head of the stream.
+    for i in 0..53 {
+        let y=7.45+16.0*rnd(mut seed)
+        let w=0.54+4.9*rnd(mut seed)
+        let h=2.2+4.7*rnd(mut seed)
+        let dx=3.5*rnd(mut seed)-1.75
+        let tone=0.18+0.75*rnd(mut seed)
+        tree(mut m,mut seed,y,-1.0,w,dx,0.4,h,0.0038*h,2,tone)
+    }
+}
+
+test "tree collars clear both rims and the high upstream water" {
+    for d in [-1.0f64,1.0] {
+        for i in 0..369 {
+            let y=0.7+0.1*i.to_f64()
+            for r in [0.012f64,0.09,0.364] {
+                let foot=planting(y,d,0.0,r)
+                let w=d*(foot.x-edge(y,d))
+                assert (foot.z-ground(y,d,w)).abs()<0.00001
+                for j in 0..12 {
+                    let a=j.to_f64()*0.5235987756
+                    let x=foot.x+1.43*r*c(a)
+                    let row=y+1.43*r*s(a)
+                    assert d*(x-edge(row,d))>0.0
+                    if row>=14.1 && row<=28.5 {
+                        assert d*(x-center(row))>radius(row)+1.08
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "bark distance follows a bending tapered branch" {
+    let m=Mesh.new()
+    let frame=Frame {}
+    m.segment(mut frame,0.0,0.0,0.0,0.20,0.4,0.0,0.0,1.0,0.18)
+    let first=frame.girth
+    m.segment(mut frame,0.0,0.0,1.0,0.18,0.4,0.0,0.3,1.4,0.14)
+    assert (frame.along-1.5).abs()<0.00001
+    assert first==frame.girth && first>0.0
+    assert m.nv==3*frame.n
+}
+
+test "foreground sapling rises without abrupt changes of direction" {
+    let foot=planting(0.74,1.0,0.19,0.042).sub(p3(0.0,0.0,0.15))
+    let last=foot
+    let tangent=P3 {}
+    for i in 1..=32 {
+        let point=sapling_path(foot,i.to_f64()/32.0)
+        let direction=point.sub(last).unit()
+        assert point.z>last.z
+        // Adjacent rings turn by less than ten degrees.
+        if i>1 {assert direction.dot(tangent)>c(0.17453)}
+        tangent=direction
+        last=point
+    }
+}

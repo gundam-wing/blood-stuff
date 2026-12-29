@@ -1,0 +1,35 @@
+namespace winter
+
+// Original condensed serif capitals on a 100-unit cap height. Reuse the
+// outlines in both lines so the lettering stays consistent across browsers.
+fn letter(mut v:web.View<Msg>,offset:str,outline:str) {
+    v.svg_path_with(outline) { v => v.attr("transform",offset) }
+}
+fn wordmark(mut v:web.View<Msg>) {
+    let r="M0 0H35C58 0 68 9 68 25C68 39 60 46 48 49L69 91Q72 96 77 96V100H47L25 52V86Q25 96 34 96V100H0V96Q6 96 6 87V13Q6 4 0 4ZM25 47H30C43 47 47 40 47 25S42 5 30 5H25Z"
+    let i="M0 0H36V4Q28 4 28 14V86Q28 96 36 96V100H0V96Q8 96 8 86V14Q8 4 0 4Z"
+    let n="M0 0H26L60 61V20Q60 5 49 4V0H75V4Q66 5 66 20V102H61L15 19V81Q15 95 26 96V100H0V96Q9 95 9 81V11Q5 5 0 4Z"
+    let e="M0 0H61L62 29H58C55 10 48 5 36 5H26V46H30Q44 46 45 28H49V71H45Q44 51 30 51H26V88Q26 95 33 95H39C52 95 58 87 62 69H66L63 100H0V96Q7 96 7 86V14Q7 4 0 4Z"
+    v.svg("0 0 372 162") { v =>
+        v.attr("aria-hidden","true")
+        v.attr("fill-rule","evenodd")
+        v.svg_g { v =>
+            v.attr("transform","scale(.54 .51)")
+            v.svg_path("M0 0H33V4Q25 4 28 14L42 69L52 28L48 13Q46 4 40 4V0H74V4Q66 4 69 14L83 69L96 18Q99 5 88 4V0H112V4Q106 5 103 17L80 102H75L55 39L38 102H33L8 15Q5 4 0 4Z")
+            letter(mut v,"translate(112)",i)
+            letter(mut v,"translate(150)",n)
+            letter(mut v,"translate(226)","M1 0H68L69 30H65Q62 5 46 5H44V86Q44 96 54 96V100H15V96Q25 96 25 86V5H23Q7 5 4 30H0Z")
+            letter(mut v,"translate(298)",e)
+            letter(mut v,"translate(366)",r)
+        }
+        v.svg_g { v =>
+            v.attr("transform","translate(0 59)")
+            letter(mut v,"translate(0)",r)
+            letter(mut v,"translate(68)","M0 100V96Q7 95 11 82L36 0H41L67 86Q70 96 76 96V100H40V96Q50 96 47 87L42 70H21L17 85Q14 96 25 96V100ZM23 64H40L31 34Z")
+            letter(mut v,"translate(128)","M0 0H37V4Q27 4 30 14L46 70L61 17Q64 5 53 4V0H78V4Q71 5 67 18L42 102H37L10 15Q7 4 0 4Z")
+            letter(mut v,"translate(194)",i)
+            letter(mut v,"translate(231)",n)
+            letter(mut v,"translate(306)",e)
+        }
+    }
+}

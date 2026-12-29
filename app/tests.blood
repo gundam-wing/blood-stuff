@@ -23,11 +23,11 @@ test "animation skips static drawing and geometry uploads" {
     r.last=120
     r.count=270
     let frame=web.FrameEvent.parse("12,0,2,390,844,0")
-    r.frame(mut g,Camera {},frame,true,0.0)
+    r.frame(mut g,Shot {},frame,true,0.0)
     let full=g.encoded_len()
     assert r.width==780 && r.height==1688
     g.clear()
-    r.frame(mut g,Camera {},frame,false,0.07)
+    r.frame(mut g,Shot {},frame,false,0.07)
     assert g.encoded_len()<full
     assert g.encoded_len()<512
 }
@@ -64,4 +64,433 @@ test "ice view toggles and returns to the original composition" {
     assert st.cam.zoom>1.0
     let _=on(mut st,.Ice,web.Event.empty(),mut cmds)
     assert !st.cam.ice && st.cam.zoom==1.0
+}
+
+test "both rest shapes are closed, finite and outward facing" {
+    let k=creature()
+    assert k.tris.len()%3==0
+    let facing:f64=0.0
+    let away:f64=0.0
+    for v in k.verts {
+        assert v.f.norm()<2.0 && v.m.norm()<2.5
+        assert (v.n.norm()-1.0).abs()<0.001 && (v.q.norm()-1.0).abs()<0.001
+        assert v.a<BONES.to_f64() && v.b<BONES.to_f64()
+        assert v.w>=0.0 && v.w<=1.0 && v.delay>=0.0 && v.delay<=1.0
+        // Flank normals point away from the midline.
+        if v.kind==0.0 && v.aux==0.0 && v.f.y.abs()>0.03 && v.f.x>0.25 && v.f.x<0.85 {
+            if v.n.y*v.f.y>0.0 {facing+=1.0}else{away+=1.0}
+        }
+    }
+    for id in k.tris { assert id.to_u64()<k.verts.len() }
+    assert facing>1000.0 && away<facing*0.01
+}
+
+test "limbs stay folded inside the trout until it changes" {
+    for v in creature().verts {
+        if v.kind==7.0 && v.aux<0.79 {
+            assert v.f.y.abs()<curve(BX,BW,v.f.x)
+            assert v.f.z>-curve(BX,BB,v.f.x)
+        }
+    }
+    let before=growth(17.5)
+    assert before.body==0.0 && before.arms==0.0 && before.legs==0.0 && before.head==0.0
+    let after=growth(FINALE)
+    assert after.body==1.0 && after.arms==1.0 && after.legs==1.0 && after.head==1.0 && after.dread==1.0
+}
+
+test "every joint moves continuously through the whole story" {
+    let eye=p3(-0.7,4.0,1.0)
+    let motion=simulate()
+    let last=motion.perform(0.0,eye)
+    for i in 1..3200 {
+        let now=motion.perform(i.to_f64()/60.0,eye)
+        for b in 0..BONES {
+            let p=now.place[b]
+            assert p.x>-6.0 && p.x<6.0 && p.z>-3.0 && p.z<5.0
+            assert p.sub(last.place[b]).norm()<0.16
+            let q=now.turn[b]
+            let o=last.turn[b]
+            assert (q.x*o.x+q.y*o.y+q.z*o.z+q.w*o.w).abs()>0.93
+        }
+        last=now
+    }
+}
+
+test "the trout runs both falls before it leaves the plunge pool" {
+    let m=simulate()
+    let y=m.sample(0.0).pos.y
+    for i in 1..134 {
+        let now=m.sample(i.to_f64()*0.05).pos
+        assert now.y<=y+0.0001
+        y=now.y
+    }
+    assert m.sample(2.0).pos.y>15.6 && m.sample(2.0).pos.z>2.6
+    assert m.sample(3.4).pos.y<14.3 && m.sample(3.4).pos.z<1.9
+    assert m.sample(5.7).pos.y<9.1 && m.sample(5.7).pos.z<0.0
+    assert m.nose(7.9).z>1.3
+}
+
+test "the posed trout follows gravity in playback seconds until reentry or suspension" {
+    let m=simulate()
+    assert m.apex>7.45 && m.apex<7.8
+    assert m.sample(m.apex).vel.z.abs()<0.00001
+    // Check the actual skeleton, including off-grid samples. A tail beat,
+    // camera retiming or a different display rate must not bend the arc.
+    for start in [2.84f64,3.96,7.27] {
+        let duration=if start<3.0 {0.15f64}else{0.30}
+        let q=m.sample(start)
+        for i in 0..18 {
+            let dt=duration*i.to_f64()/17.0
+            let sec=start+dt
+            let pose=m.perform(sec,P3 {})
+            let expected=q.pos.add(q.vel.mul(dt)).sub(p3(0.0,0.0,4.905*dt*dt))
+            assert m.sample(sec).wet==0.0
+            assert pose.body_center().sub(expected).norm()<0.00001
+            assert m.wake_at(sec,pose).1==0.0
+        }
+    }
+    assert m.perform(8.3,P3 {}).body_center().z>1.0
+}
+
+test "spray begins at the moving snout on the water surface and ages in seconds" {
+    let m=simulate()
+    let last=0.0
+    for i in [0u64,4,5,1,2] {
+        let hit=m.events[i]
+        assert hit.sec>last
+        last=hit.sec
+        assert (hit.at.z-waterline(hit.at)).abs()<0.001
+        let a=m.nose(hit.sec-0.01)
+        let b=m.nose(hit.sec+0.01)
+        let rising=i==2 || i==4
+        assert (a.z<waterline(a))==rising
+        assert (b.z>waterline(b))==rising
+        assert (m.splash(hit.sec+0.1,i).age-0.1).abs()<0.00001
+        assert hit.power>0.35 && hit.power<=1.25
+    }
+    assert m.events[1].power>m.events[5].power
+}
+
+test "the swimming stroke builds into takeoff then coasts with no water contact" {
+    let m=simulate()
+    let cruise=m.sample(1.0)
+    let kick=m.sample(3.70)
+    let coast=m.sample(4.10)
+    assert cruise.wet>0.75 && cruise.wet<1.0
+    assert kick.effort>cruise.effort && kick.effort>coast.effort
+    assert kick.vel.z>2.0 && kick.wet>0.5 && coast.wet==0.0
+    assert m.nose(3.70).z>waterline(m.nose(3.70))
+    assert kick.cycles-m.sample(3.6).cycles>coast.cycles-m.sample(4.0).cycles
+    assert (coast.pos.z-waterline(coast.pos))>0.4
+    assert m.sample(4.56).wet>0.9
+}
+
+test "the story starts by itself, replays, and respects reduced motion" {
+    let st=State {renderer:Renderer.new()}
+    st.renderer.stage=6
+    let cmds=web.Cmds.new<Msg>()
+    let _=notify(mut st,1,1,"1000,0,2,390,844,0",mut cmds)
+    assert st.story==0.0
+    for i in 1..50 {
+        let frame="${1000+i*50},0,2,390,844,0"
+        let _=notify(mut st,1,1,frame,mut cmds)
+    }
+    assert st.story>5.2 && st.story<5.5
+    let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"4000,0,2,390,844,0",mut cmds)
+    assert st.story<0.0 && !st.follow
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    assert st.story==0.0 && st.follow && st.animated
+    let calm=State {renderer:Renderer.new(),animated:false}
+    calm.renderer.stage=6
+    let _=notify(mut calm,1,1,"1000,0,2,390,844,0",mut cmds)
+    assert calm.ready && calm.story<0.0
+}
+
+test "wrists and ankles never thin to a thread while the limbs grow" {
+    let checked:u64=0
+    for v in creature().verts {
+        // Forearm, shin and foot must be near the stage the digits start from.
+        if v.kind==7.0 && v.aux>0.60 && v.aux<0.81 {
+            assert v.delay==0.5
+            checked+=1
+        }
+    }
+    assert checked>500
+}
+
+test "run accelerates without a jump in the camera or the clock" {
+    let prev=0.0
+    let speed=story_clock(0.01)*100.0
+    let motion=simulate()
+    let eye=motion.chase(0.0).eye()
+    for i in 1..1201 {
+        let t=story_clock(i.to_f64()*0.01)
+        let rate=(t-prev)*100.0
+        assert rate>0.88 && rate<3.0
+        assert (rate-speed).abs()<0.035
+        let next=motion.chase(i.to_f64()*0.01).eye()
+        assert next.sub(eye).norm()<0.085
+        eye=next
+        prev=t
+        speed=rate
+    }
+    assert (story_clock(7.04)-LEAP).abs()<0.001
+    assert (story_clock(20.0)-32.26).abs()<0.001
+}
+
+test "the breach settles briefly and the change starts after the spray clears" {
+    let m=simulate()
+    let rise=m.events[2].sec
+    assert growth(story_clock(m.apex)).body==0.0
+    assert growth(story_clock(m.apex+0.82)).body==0.0
+    assert growth(story_clock(m.apex+0.90)).body>0.0
+    assert growth(story_clock(rise+SPRAY_LIFE)).body==0.0
+    assert runoff(story_clock(m.apex+0.82))==0.0
+    assert (story_clock(10.21)-story_clock(9.21)-1.0).abs()<0.00001
+}
+
+// Evaluate the uploaded bone translations as the vertex shader does.
+fn attached(p:Pose,bone:u64,at:P3)->P3 {
+    let i=8*bone
+    let shift=p3(p.bones[i].to_f64(),p.bones[i+1].to_f64(),p.bones[i+2].to_f64())
+    p.turn[bone].turn(at).mul(p.size).add(shift)
+}
+test "jaw, neck, wrists and ankles remain joined throughout growth" {
+    let motion=simulate()
+    for i in 0..271 {
+        let sec=8.2+i.to_f64()*0.05
+        let p=motion.perform(sec,motion.chase(sec).eye())
+        let neck=joint(0,ripen(p.grown.body))
+        let hinge=HINGE_F.lerp(HINGE_M,ripen(p.grown.head))
+        assert attached(p,0,neck).sub(attached(p,1,neck)).norm()<0.00001
+        assert attached(p,0,hinge).sub(attached(p,JAW,hinge)).norm()<0.00001
+        for base in [ARM_L,ARM_R,LEG_L,LEG_R] {
+            let side=if base==ARM_L || base==LEG_L {1.0f64}else{-1.0}
+            let arm=base<LEG_L
+            let l=if arm {arm_rest(side)}else{leg_rest(side)}
+            let g=ripen(if arm {p.grown.arms}else{p.grown.legs})
+            let mid=l.seed.lerp(l.mid,g)
+            let end=l.seed.lerp(l.end,g)
+            assert attached(p,base,mid).sub(attached(p,base+1,mid)).norm()<0.00001
+            assert attached(p,base+1,end).sub(attached(p,base+2,end)).norm()<0.00001
+            if arm {
+                for j in 0..5 {
+                    let root=l.seed.lerp(digit_root(l,true,j),g)
+                    assert attached(p,base+2,root).sub(attached(p,base+3+j*2,root)).norm()<0.00001
+                }
+            }
+        }
+    }
+}
+
+test "skin rows stay ordered and the belly seam coincides during the neck stretch" {
+    let k=creature()
+    for i in 0..23 {
+        let g=growth(20.0+0.5*i.to_f64())
+        let last=-1.0
+        for r in 0..BODY_ROWS {
+            let a=k.verts[r*BODY_COLS+48]
+            let b=k.verts[r*BODY_COLS+49]
+            let change=ripen(mix(g.head,g.body,ramp(a.f.x,0.145,0.21)))
+            let point=a.f.lerp(a.m,change)
+            assert point.x>last
+            assert point.sub(b.f.lerp(b.m,change)).norm()<0.000001
+            assert a.delay==b.delay
+            last=point.x
+        }
+    }
+}
+
+test "narrow framing opens for the arms and restores the original lens" {
+    let original=lensing(Shot {},414.0,800.0)
+    let spread=lensing(Shot {story:25.0},414.0,800.0)
+    let close=lensing(Shot {story:42.0},414.0,800.0)
+    assert spread.sx<original.sx*0.80
+    assert close.sx==original.sx
+    let wide=lensing(Shot {},1200.0,800.0)
+    assert lensing(Shot {story:25.0},1200.0,800.0).sx==wide.sx
+}
+test "pausing and replaying reset neither the river nor the pose unexpectedly" {
+    let st=State {renderer:Renderer.new()}
+    st.renderer.stage=6
+    let cmds=web.Cmds.new<Msg>()
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"1000,0,2,390,844,0",mut cmds)
+    let _=notify(mut st,1,1,"1060,0,2,390,844,0",mut cmds)
+    let paused=st.story
+    let river=st.time
+    assert paused>0.0
+    let _=on(mut st,.Play,web.Event.empty(),mut cmds)
+    let _=notify(mut st,1,1,"1160,0,2,390,844,0",mut cmds)
+    assert st.story==paused && st.time==river
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    assert st.story==0.0 && st.elapsed==0.0 && st.time==river
+}
+
+test "the first jump clears the pool quickly and the breach burst drains before growth" {
+    let m=simulate()
+    assert m.splash(3.8,4).age>0.0
+    assert m.splash(4.4,5).age>0.0
+    let spray=m.splash(BREACH_SECONDS,2)
+    assert spray.age.abs()<0.06
+    let flight=SPRAY_LIFE-0.10
+    assert 3.6*spray.power*flight-4.905*flight*flight < -0.02
+    assert m.splash(7.59,2).age>0.48 && runoff(LEAP+0.55)>0.0
+    for i in 0..113 {
+        let t=20.6+i.to_f64()*0.05
+        assert runoff(t)==0.0
+        for j in 0..m.events.len() {
+            let age=m.splash(t-RUN_GAIN,j).age
+            assert age<0.0 || age>SPRAY_LIFE
+        }
+    }
+    assert m.splash(DROP+0.6-RUN_GAIN,3).age>0.0 && runoff(DROP+0.6)>0.0
+}
+test "heart phase travels forward continuously through the change and the idle pose" {
+    let last=heartbeat(20.0)
+    for i in 1..3601 {
+        let phase=heartbeat(20.0+i.to_f64()*0.01)
+        let delta=phase-last
+        if delta<0.0 { delta+=1.0 }
+        assert phase>=0.0 && phase<1.0
+        assert delta>0.008 && delta<0.020
+        last=phase
+    }
+}
+
+test "arm weights transition gradually at elbows and wrists" {
+    for base in [ARM_L,ARM_R] {
+        for pivot in [0.33f64,0.67] {
+            let bone=if pivot<0.5 {base}else{base+1}
+            let previous=0.0
+            for i in 0..141 {
+                let bind=limb_bind(pivot+(i.to_f64()-70.0)*0.001,true,base)
+                assert bind.a==bone.to_f64() && bind.b==bind.a+1.0
+                assert bind.w>=previous && bind.w-previous<0.018
+                if i==70 {assert (bind.w-0.5).abs()<0.00001}
+                previous=bind.w
+            }
+            assert previous==1.0
+        }
+    }
+}
+
+test "arm filter softens the high frequency part of the transformation" {
+    let raw=0.0
+    let filtered=0.0
+    for i in 0..420 {
+        let t=22.0+i.to_f64()/60.0
+        for id in [31.0f64,33.0,35.0,37.0,42.0,44.0,46.0,48.0] {
+            let diff=twitch(t-0.016,id)-2.0*twitch(t,id)+twitch(t+0.016,id)
+            let soft=arm_twitch(t-0.016,id)-2.0*arm_twitch(t,id)+arm_twitch(t+0.016,id)
+            raw+=diff*diff
+            filtered+=soft*soft
+        }
+    }
+    assert filtered>0.0 && filtered<raw
+}
+
+test "enamel has independent coordinates across each crown and follows its jaw" {
+    let crowns:u64=0
+    let left=false
+    let right=false
+    for v in creature().verts {
+        if v.kind!=4.0 {continue}
+        assert v.a==v.b && v.w==0.0
+        assert v.a==(if v.tex.x.abs()>20.0 {12.0f64}else{0.0})
+        assert v.aux>=0.0 && v.aux<=1.0
+        if v.aux>0.5 && v.aux<0.75 {
+            if v.tex.y< -0.8 {left=true}
+            if v.tex.y>0.8 {right=true}
+        }
+        // Each crown ends in a fan whose centre faces the opposing jaw.
+        if v.aux==1.0 && v.tex.y==0.0 && v.tex.z==0.0 {
+            assert left && right
+            assert v.q.z*(if v.a==12.0 {1.0f64}else{-1.0})>0.70
+            crowns+=1
+            left=false
+            right=false
+        }
+    }
+    assert crowns==36
+}
+
+test "saliva threads remain bound to both jaws" {
+    let mesh=Skin.new()
+    mesh.saliva()
+    let top:u64=0
+    let bottom:u64=0
+    for v in mesh.verts {
+        assert v.a==0.0 && v.b==12.0
+        assert v.w==v.aux && v.w>=0.0 && v.w<=1.0
+        if v.w==0.0 {top+=1}
+        if v.w==1.0 {bottom+=1}
+    }
+    assert top>0 && top==bottom
+}
+
+test "the final grin follows the lens and the mouth tap leaves the skull fixed" {
+    for cam in [Camera {},Camera {yaw:-0.42,pitch:0.58,zoom:1.65},Camera {yaw:0.47,pitch:0.32,zoom:1.25}] {
+        let st=State {renderer:Renderer.new(),story:53.22,elapsed:53.22-RUN_GAIN,cam}
+        let shot=Shot {view:st.view(),story:st.story,zoom:cam.zoom}
+        let lens=lensing(shot,1170.0,2532.0)
+        let pose=st.renderer.motion.perform(st.elapsed,lens.eye)
+        let hit=mouth_target(pose,lens,390.0,844.0)
+        // A lower central incisor is rigged to the other side of the hinge.
+        let q=pose.at(JAW,p3(0.068,0.005,-0.005),HINGE_M).sub(lens.eye)
+        let forward=shot.view.at.sub(lens.eye).unit()
+        let right=forward.cross(p3(0.0,0.0,1.0)).unit()
+        let up=right.cross(forward)
+        let pixels=422.0*lens.sy.to_f64()/q.dot(forward)
+        assert hit.hit(195.0+q.dot(right)*pixels,422.0-q.dot(up)*pixels)
+        assert !hit.hit(10.0,20.0)
+        let chin=p3(0.064,0.0,-0.033)
+        let original=pose.at(JAW,chin,HINGE_M)
+        let pivot=pose.place[JAW]
+        let skull=pose.at(0,EYE_M,joint(0,1.0))
+        pose.react(GAPE_DURATION-0.4)
+        assert pose.at(JAW,chin,HINGE_M).sub(original).norm()>0.10
+        assert pose.place[JAW]==pivot && pose.at(0,EYE_M,joint(0,1.0))==skull
+        let idle=st.renderer.motion.perform(st.elapsed,lens.eye)
+        idle.react(0.0)
+        assert idle.at(JAW,chin,HINGE_M)==original
+    }
+}
+
+test "only a single tap on the finished grin triggers one open and close cycle" {
+    let st=State {renderer:Renderer.new(),ready:true,animated:false,story:FINALE-0.1,elapsed:FINALE-0.1-RUN_GAIN,gloom:1.0}
+    st.renderer.stage=6
+    let cmds=web.Cmds.new<Msg>()
+    let lip="312,448,312,448,558,918,1,1,0"
+    let up="312,448,312,448,558,918,1,0,0"
+    let _=notify(mut st,1,1,"1000,0,2,558,918,0",mut cmds)
+    let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
+    let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
+    assert st.gape_left==0.0
+    st.story=53.22
+    st.elapsed=53.22-RUN_GAIN
+    st.cam.zoom=1.9
+    st.dirty=true
+    let _=notify(mut st,1,1,"1200,0,2,558,918,0",mut cmds)
+    assert st.renderer.mouth.hit(312.0,448.0)
+    let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
+    let _=on(mut st,.Cancel,web.Event.text(11,up),mut cmds)
+    assert st.gape_left==0.0
+    let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
+    let _=on(mut st,.Drag,web.Event.text(10,"342,446,342,446,558,918,1,1,0"),mut cmds)
+    let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
+    assert st.gape_left==0.0 && st.cam.yaw>0.0
+    let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
+    let _=on(mut st,.Down,web.Event.text(9,"240,445,240,445,558,918,2,1,0"),mut cmds)
+    let _=on(mut st,.Up,web.Event.text(11,"240,445,240,445,558,918,2,0,0"),mut cmds)
+    let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
+    assert st.gape_left==0.0
+    let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
+    let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
+    assert st.gape_left==GAPE_DURATION && st.pending
+    for i in 1..17 {
+        let _=notify(mut st,1,1,"${1200+80*i},0,2,558,918,0",mut cmds)
+    }
+    assert st.gape_left==0.0 && st.story==53.22 && !st.pending
 }

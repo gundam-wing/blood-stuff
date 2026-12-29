@@ -1,0 +1,405 @@
+namespace winter
+
+// The performance. Every value below is a pure function of story time, so it
+// can be paused, replayed and tested against the same simulated swim.
+
+@derive(Copy)
+struct Quat { x:f64=0.0,y:f64=0.0,z:f64=0.0,w:f64=1.0 }
+fn Quat.times(a:Quat,b:Quat)->Quat {
+    Quat {
+        x:a.w*b.x+a.x*b.w+a.y*b.z-a.z*b.y,
+        y:a.w*b.y-a.x*b.z+a.y*b.w+a.z*b.x,
+        z:a.w*b.z+a.x*b.y-a.y*b.x+a.z*b.w,
+        w:a.w*b.w-a.x*b.x-a.y*b.y-a.z*b.z,
+    }
+}
+fn Quat.turn(q:Quat,p:P3)->P3 {
+    let v=p3(q.x,q.y,q.z)
+    let t=v.cross(p).mul(2.0)
+    p.add(t.mul(q.w)).add(v.cross(t))
+}
+fn Quat.back(q:Quat)->Quat { Quat {x:-q.x,y:-q.y,z:-q.z,w:q.w} }
+fn Quat.blend(a:Quat,b:Quat,t:f64)->Quat {
+    let d=a.x*b.x+a.y*b.y+a.z*b.z+a.w*b.w
+    let k=if d<0.0 {-t}else{t}
+    let u=1.0-t
+    let x=a.x*u+b.x*k
+    let y=a.y*u+b.y*k
+    let z=a.z*u+b.z*k
+    let w=a.w*u+b.w*k
+    let n=(x*x+y*y+z*z+w*w).sqrt()
+    Quat {x:x/n,y:y/n,z:z/n,w:w/n}
+}
+fn spin(axis:P3,a:f64)->Quat {
+    let u=axis.unit().mul(s(a*0.5))
+    Quat {x:u.x,y:u.y,z:u.z,w:c(a*0.5)}
+}
+fn arc_between(a:P3,b:P3,limit:f64)->Quat {
+    let d=a.dot(b).max(-1.0).min(1.0)
+    spin(a.cross(b).add(p3(0.0,0.0,0.0000001)),std.f64.acos(d).min(limit))
+}
+// Rotation carrying the rest axes onto X (tailward) and a dorsal reference.
+fn frame_of(tail:P3,dorsal:P3)->Quat {
+    let x=tail.unit()
+    let y=dorsal.cross(x).unit()
+    let z=x.cross(y)
+    let t=x.x+y.y+z.z
+    if t>0.0 {
+        let k=(t+1.0).sqrt()*2.0
+        return Quat {x:(y.z-z.y)/k,y:(z.x-x.z)/k,z:(x.y-y.x)/k,w:0.25*k}
+    }
+    if x.x>y.y && x.x>z.z {
+        let k=(1.0+x.x-y.y-z.z).sqrt()*2.0
+        return Quat {x:0.25*k,y:(y.x+x.y)/k,z:(z.x+x.z)/k,w:(y.z-z.y)/k}
+    }
+    if y.y>z.z {
+        let k=(1.0+y.y-x.x-z.z).sqrt()*2.0
+        return Quat {x:(y.x+x.y)/k,y:0.25*k,z:(z.y+y.z)/k,w:(z.x-x.z)/k}
+    }
+    let k=(1.0+z.z-x.x-y.y).sqrt()*2.0
+    Quat {x:(z.x+x.z)/k,y:(z.y+y.z)/k,z:0.25*k,w:(x.y-y.x)/k}
+}
+
+fn ramp(t:f64,a:f64,b:f64)->f64 { smooth((t-a)/(b-a)) }
+fn twitch(t:f64,id:f64)->f64 { noise(t*3.1,id*7.31)+0.55*noise(t*7.7,id*3.17+40.0) }
+
+const FINALE:f64=46.0
+const POOL_X:f64=-0.72
+const POOL_Y:f64=6.75
+const LEAP:f64=17.0
+const DROP:f64=26.2
+
+// Retiming controls the camera, lighting and transformation. All physical
+// movement and water contact use unscaled playback seconds.
+const BREACH_SECONDS:f64=7.04
+// Carry the breach straight into the first shudder. Ease back to 1:1
+// before the limbs unfold, keeping the landing and idle time in sync.
+const RUN_GAIN:f64=12.26
+fn story_clock(elapsed:f64)->f64 {
+    if elapsed>=9.21 {return elapsed+RUN_GAIN}
+    curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.35,7.66,7.97,8.28,8.59,8.90,9.21,10.21],
+          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,17.80,18.70,19.57,20.29,20.81,21.16,21.47,22.47],elapsed)
+}
+
+@derive(Copy)
+struct Growth { body:f64=0.0,arms:f64=0.0,legs:f64=0.0,head:f64=0.0,hoses:f64=0.0,dread:f64=0.0 }
+fn growth(t:f64)->Growth {
+    Growth {
+        body:clamp((t-20.6)/7.4)
+        arms:clamp((t-20.9)/5.6)
+        legs:clamp((t-21.7)/4.7)
+        head:clamp((t-23.4)/7.6)
+        hoses:clamp((t-27.8)/5.0)
+        dread:0.34*ramp(t,13.4,17.0)+0.66*ramp(t,18.6,24.6)
+    }
+}
+// Matches the per-vertex easing in trout.vert at the average delay.
+fn ripen(m:f64)->f64 { smooth(1.4*m-0.2) }
+
+struct Pose {
+    bones:[f32;376]=[0.0f32;376]
+    place:[P3;47]=[P3 {};47]
+    turn:[Quat;47]=[Quat {};47]
+    beat_phase:f64=0.0
+    size:f64=1.0
+    focus:P3=P3 {}
+    grown:Growth=Growth {}
+}
+fn Pose.at(p:Pose,bone:u64,rest:P3,origin:P3)->P3 {
+    p.place[bone].add(p.turn[bone].turn(rest.sub(origin)).mul(p.size))
+}
+fn Pose.set(mut p:Pose,bone:u64,origin:P3,at:P3,q:Quat) {
+    p.place[bone]=at
+    p.turn[bone]=q
+    let t=at.sub(q.turn(origin).mul(p.size))
+    let k=bone*8
+    p.bones[k]=t.x.to_f32()
+    p.bones[k+1]=t.y.to_f32()
+    p.bones[k+2]=t.z.to_f32()
+    p.bones[k+4]=q.x.to_f32()
+    p.bones[k+5]=q.y.to_f32()
+    p.bones[k+6]=q.z.to_f32()
+    p.bones[k+7]=q.w.to_f32()
+}
+fn joint(k:u64,g:f64)->P3 { p3(mix(JF[k],JM[k],g),0.0,0.0) }
+
+// A racing heartbeat during growth settles as the creature stands.
+// Keep phase continuous through both changes of rate and wrap for the GPU.
+fn heartbeat(t:f64)->f64 {
+    let beat=curve([0.0f64,20.0,25.0,29.0,35.0,39.0,42.0,46.0,52.0],
+                   [0.0f64,25.0,33.0,40.0,47.0,52.0,57.0,62.0,68.0],t)+(t-52.0).max(0.0)
+    beat-beat.floor()
+}
+fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
+    let t=story_clock(sec)
+    let g=growth(t)
+    let gb=ripen(g.body)
+    let gh=ripen(g.head)
+    let size=mix(0.95,1.15,ramp(t,20.5,29.0))
+    let p=Pose {size,grown:g,beat_phase:heartbeat(t)}
+    let fit=ramp(t,20.4,22.5)*(1.0-0.75*ramp(t,27.5,31.0))*(1.0-0.75*ramp(t,33.0,36.0))
+    let q=m.sample(sec)
+    let held=ramp(sec,m.apex,m.apex+0.85)
+    let after=(t-story_clock(m.apex)).max(0.0)
+    let beats=q.cycles+curve([0.0f64,1.6,3.6,7.6,21.6,51.6],[0.0f64,3.0,4.6,8.6,15.6,31.6],after)
+    let beat=6.2831853*beats
+    let spasm=curve([0.0f64,1.6,3.6,8.6],[1.28f64,0.82,0.52,0.0],after)
+    let sway=mix(q.effort,spasm,ramp(after,0.0,0.4))*size
+    // Let the tail lag each turn. In flight the whole fish pitches over
+    // together, free to flex without steering the centre of mass.
+    let reach:[f64;13]=[0.0,0.21,0.27,0.33,0.39,0.45,0.51,0.60,0.69,0.78,0.86,0.92,1.0]
+    let line:[P3;13]=[P3 {};13]
+    line[0]=p3(POOL_X,POOL_Y,1.51)
+    for k in 1..13 {
+        let u=(reach[k-1]+reach[k])*0.5
+        let at=sec+(0.39-u)*mix(0.055,0.26,q.wet)
+        let dir=m.sample(at-0.07).vel.add(m.sample(at).vel.mul(2.0)).add(m.sample(at+0.07).vel)
+        let tail=dir.unit().mul(-1.0).lerp(p3(0.0,0.0,-1.0),ramp(sec,6.72,7.01)).unit()
+        line[k]=line[k-1].add(tail.mul((reach[k]-reach[k-1])*size))
+    }
+    let bent:[P3;13]=[P3 {};13]
+    for k in 0..13 {
+        let u=reach[k]
+        let tail=line[if k==12 {12}else{k+1}].sub(line[if k==0 {0}else{k-1}]).unit()
+        let up=p3(0.0,-tail.z,1.0-tail.z.abs())
+        let across=up.cross(tail).unit()
+        let amplitude=0.008-0.029*u+0.121*u*u
+        let wave=s(beat-5.35*u+0.14*s(beat-5.35*u))
+        bent[k]=line[k].add(across.mul(sway*amplitude*wave))
+    }
+    let roll=0.34*bell(t,6.0,0.65)-0.42*bell(t,12.2,0.62)
+        +0.095*s(t*1.28)+0.046*s(beat-0.7)*sway
+        +1.15*ramp(t,17.0,18.2)*(1.0-ramp(t,19.4,24.6))
+    // The upright skeleton, folded at first and hauled straight later.
+    let hunch=curve([25.0f64,26.8,28.2,31.0,35.0,36.5,38.4,41.5,43.0],[0.35f64,1.0,1.55,1.25,0.22,0.18,-0.30,-0.18,0.10],t)
+    let breath=s(t*1.75)*0.022*(1.0+1.2*ramp(t,27.0,29.0)*(1.0-ramp(t,33.0,37.0)))
+    let face=p3(0.10,-1.0,0.0).unit()
+    let stand=frame_of(p3(0.0,0.0,-1.0),face.mul(-1.0))
+    let wake=ramp(t,32.0,36.2)
+    let skull=p3(POOL_X,POOL_Y-0.25,1.25)
+    let gaze=eye.sub(skull).unit()
+    let yaw=std.f64.atan2(gaze.x,-gaze.y).max(-0.75).min(0.75)
+    let lift=std.f64.asin(gaze.z.max(-0.8).min(0.8)).max(-0.35).min(0.45)
+    let shake=fit*0.42
+    let tilt=curve([30.0f64,33.5,35.4,37.4,38.8,41.5,44.0],[0.0f64,-0.10,0.52,0.52,-0.12,-0.12,0.36],t)+0.5*shake*twitch(t,91.0)
+    let bends=[90.0f64,56.0,34.0,14.0,4.0,-3.0,-12.0,-30.0,-44.0,-52.0,-58.0,-62.0]
+    let folds=[4.0f64,16.0,27.0,31.0,25.0,15.0,8.0,6.0,8.0,10.0,10.0,10.0]
+    let turn:[Quat;12]=[Quat {};12]
+    for k in 0..12 {
+        let n=k.to_f64()
+        let tangent=bent[k+1].sub(bent[k]).unit()
+        let prev=if k==0 {tangent}else{bent[k].sub(bent[k-1]).unit()}
+        let next=if k==11 {tangent}else{bent[k+2].sub(bent[k+1]).unit()}
+        let tail=tangent.mul(0.54).add(prev.add(next).mul(0.23))
+        let up=p3(0.0,0.0,1.0-tail.unit().z.abs()).add(p3(0.0,1.0,0.0).mul(-tail.unit().z))
+        let fish=frame_of(tail,up).times(spin(p3(1.0,0.0,0.0),roll))
+        let curl=(bends[k]+hunch*folds[k])*0.01745329+breath*(if k==3 {1.0f64}else if k==4 {-0.8}else{0.1})
+        if k==0 {
+            let thrown=0.95*ramp(t,23.0,25.5)*(1.0-ramp(t,26.4,28.0))
+            curl=mix(curl-thrown+0.35*ramp(t,27.0,29.0),1.5708-lift,wake)-0.30*bell(t,39.3,1.2)
+        }
+        if k>6 { curl=curl+0.10*s(t*0.9-n*0.7) }
+        let follow=if k==0 {1.0f64}else if k==1 {0.62}else if k==2 {0.28}else if k==3 {0.10}else{0.0}
+        let nerves=if k<6 {1.0f64}else{0.7}
+        let husk=spin(p3(0.0,0.0,1.0),yaw*follow*wake+shake*0.55*twitch(t,n+20.0))
+            .times(stand)
+            .times(spin(p3(0.0,1.0,0.0),-curl-shake*nerves*twitch(t,n)))
+            .times(spin(p3(1.0,0.0,0.0),tilt*(if k==0 {1.0f64}else if k==1 {0.45}else{0.0})))
+            .times(spin(p3(0.0,0.0,1.0),0.05*s(t*0.62+n*0.4)*(if k>1 && k<6 {1.0f64}else{0.0})+(if k>6 {0.16*s(t*0.7-n*0.8)}else{0.0})))
+        turn[k]=fish.blend(husk,ramp(t,20.5+0.09*n,25.8+0.09*n))
+    }
+    // Knees set the height of the pelvis once the feet are on the stream bed.
+    let knee=curve([22.0f64,24.0,26.4,27.05,28.4,31.0,35.0,60.0],[0.10f64,0.42,0.22,0.92,0.80,0.74,0.27,0.27],t)
+        +0.012*s(t*0.8)*wake+0.16*shake*twitch(t,60.0)
+    let shin=knee*1.02
+    let height=-0.30+size*0.40*(c(knee)+c(shin))
+    let fall=clamp((t-DROP)/0.62)
+    let rest=p3(POOL_X+0.016*s(t*0.41)*wake,POOL_Y,height)
+    let hips=bent[6].lerp(rest,if t<DROP {0.0}else{fall*fall})
+    let g_joint:[P3;11]=[P3 {};11]
+    for k in 0..11 { g_joint[k]=joint(k,gb) }
+    let spine:[P3;11]=[P3 {};11]
+    spine[5]=hips
+    for n in 0..5 {
+        let k=5-n
+        spine[k-1]=spine[k].sub(turn[k].turn(g_joint[k].sub(g_joint[k-1])).mul(size))
+    }
+    for k in 6..11 {
+        spine[k]=spine[k-1].add(turn[k].turn(g_joint[k].sub(g_joint[k-1])).mul(size))
+    }
+    p.set(0,joint(0,gb),spine[0],turn[0])
+    for k in 1..12 { p.set(k,g_joint[k-1],spine[k-1],turn[k]) }
+    if held<1.0 {
+        let shift=q.pos.sub(p.body_center()).mul(1.0-held)
+        for k in 0..12 {
+            p.set(k,joint(if k==0 {0}else{k-1},0.0),p.place[k].add(shift),turn[k])
+        }
+    }
+    p.focus=p.place[4]
+    p.skull(t,eye,gh,wake,shake)
+    for side in [1.0f64,-1.0] {
+        p.arm(t,side,ripen(g.arms),gb,shake,beat)
+        p.leg(t,side,ripen(g.legs),gb,knee,shin,shake)
+    }
+    p
+}
+// A short voluntary gape layered on top of the standing, breathing pose.
+// The existing jaw transform also carries the teeth, tongue and saliva.
+const GAPE_DURATION:f64=1.12
+fn Pose.react(mut p:Pose,left:f64) {
+    let t=GAPE_DURATION-left
+    let amount=ramp(t,0.0,0.32)*(1.0-ramp(t,0.50,GAPE_DURATION))
+    if amount<=0.0 {return}
+    let turn=p.turn[JAW].times(spin(p3(0.0,1.0,0.0),-0.89*amount))
+    let pivot=p.place[JAW]
+    p.set(JAW,HINGE_M,pivot,turn)
+}
+fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
+    let base=joint(0,ripen(p.grown.body))
+    let sip=0.075+0.028*s(t*4.8)+0.11*bell(t,8.9,0.45)+0.08*bell(t,11.9,0.5)
+    let jaw=curve([15.0f64,16.8,17.5,18.6,20.0,21.4,22.6,24.0,25.6,27.0,28.4,31.0,34.0,37.2,39.2,41.4,43.4,46.0],[0.10f64,0.28,0.66,0.55,0.18,0.52,0.20,0.62,0.86,0.40,0.48,0.24,0.08,0.10,1.02,0.96,0.15,0.13],t)
+    jaw=mix(sip,jaw,ramp(t,15.0,16.6))+0.12*shake*twitch(t,71.0)+0.010*s(t*1.75)*wake+0.022*wake*twitch(t*2.2,75.0)*ramp(t,38.5,39.5)*(1.0-ramp(t,41.0,42.0))
+    let hinge=HINGE_F.lerp(HINGE_M,gh)
+    let q=p.turn[0]
+    p.set(JAW,hinge,p.at(0,hinge,base),q.times(spin(p3(0.0,1.0,0.0),-jaw.max(0.02))))
+    for i in 0..2 {
+        let side=if i==0 {1.0f64}else{-1.0}
+        let flip=p3(1.0,side,1.0)
+        let c0=EYE_F.lerp(EYE_M,gh)
+        let at=p3(c0.x,c0.y*flip.y,c0.z)
+        let world=p.at(0,at,base)
+        let axis=p3(-0.20,side,0.10).unit().lerp(p3(-1.0,side*0.42,0.02).unit(),gh).unit()
+        let aimed=arc_between(axis,q.back().turn(eye.sub(world)).unit(),0.62)
+        // Until it wakes the eyes drift separately and roll back in the skull.
+        let lost=spin(p3(0.0,0.0,1.0),0.16*twitch(t*0.35,80.0+side)+shake*1.3*twitch(t*0.6,84.0+side))
+            .times(spin(p3(0.0,1.0,0.0),0.55*shake+shake*twitch(t*0.5,88.0+side)))
+        p.set(EYE+i,at,world,q.times(lost.blend(aimed,ramp(t,31.0+0.7*side,33.4+0.7*side))))
+    }
+}
+// A short symmetric filter takes the edge off the involuntary motion
+// without adding lag to the keyed reaches or disturbing the fin strokes.
+fn arm_twitch(t:f64,id:f64)->f64 {
+    0.50*twitch(t,id)+0.25*(twitch(t-0.065,id)+twitch(t+0.065,id))
+}
+fn Pose.arm(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) {
+    let l=arm_rest(side)
+    let first=if side>0.0 {ARM_L}else{ARM_R}
+    let id=if side>0.0 {0.0f64}else{11.0}
+    // Track the shoulder through the same rest-space interpolation as
+    // the mesh. Blending two already posed endpoints cuts across the chest.
+    let anchor=l.seed.lerp(l.root,g)
+    let at=p.at(1,anchor,joint(0,gb)).lerp(p.at(3,anchor,joint(2,gb)),g)
+    let base=p.turn[1].blend(p.turn[3],g)
+    let late=0.35*(if side>0.0 {0.0f64}else{1.0})
+    let u=t-late
+    let drop=curve([22.0f64,24.0,25.8,27.0,29.0,32.0,36.0,38.4,40.0,42.0,44.0],[0.0f64,-0.62,-0.30,-0.10,0.42,0.40,0.56,0.50,-0.02,0.10,0.58],u)
+    let swing=curve([22.0f64,24.0,25.8,27.2,29.0,32.0,36.0,39.0,41.0,44.0],[0.0f64,-0.35,0.50,1.05,0.90,0.72,0.16,-0.12,-0.10,0.16],u)
+    let flex=curve([22.0f64,23.6,25.4,27.2,29.0,32.0,36.0,39.2,41.2,44.0],[0.0f64,1.45,1.05,0.35,0.55,0.80,0.36,0.78,0.70,0.38],u)
+    let upper=base.times(spin(p3(0.0,1.0,0.0),g*(swing+shake*0.9*arm_twitch(t,id+31.0)+0.025*s(t*0.9+id))))
+        .times(spin(p3(0.0,0.0,1.0),-side*g*(drop+shake*0.7*arm_twitch(t,id+33.0)+0.018*s(t*1.75))))
+    let hinge=l.across.mul(side)
+    let fore=upper.times(spin(l.dir,side*g*0.55)).times(spin(hinge,g*(flex+shake*0.8*arm_twitch(t,id+35.0)).max(0.04)))
+    // As a fin it sculls and flares. As a hand it hangs from the wrist.
+    let flare=0.20+0.26*s(beat*0.5+0.8*side)+0.65*bell(t,10.4,1.1)+0.5*bell(t,18.2,1.0)-0.55*bell(t,12.3,0.6)
+    let fin=spin(p3(0.75,0.0,-0.6),-side*flare).times(spin(p3(0.0,1.0,0.0),0.16*s(beat*0.5)))
+    let limp=curve([24.0f64,26.0,28.0,32.0,36.0,39.0,41.0,44.0],[0.9f64,-0.4,-0.7,0.35,0.42,-0.55,-0.45,0.40],u)
+    let palm=fore.times(fin.blend(spin(hinge,limp+shake*arm_twitch(t,id+37.0)),g))
+    let elbow=at.add(upper.turn(l.mid.sub(l.root)).mul(g*p.size))
+    let wrist=elbow.add(fore.turn(l.end.sub(l.mid)).mul(g*p.size))
+    p.set(first,l.seed.lerp(l.root,g),at,upper)
+    p.set(first+1,l.seed.lerp(l.mid,g),elbow,fore)
+    p.set(first+2,l.seed.lerp(l.end,g),wrist,palm)
+    let grip=curve([24.0f64,26.0,28.0,32.0,36.0,38.8,41.0,44.0],[1.15f64,0.50,0.12,0.75,0.42,-0.16,-0.10,0.40],u)
+    for j in 0..5 {
+        let n=j.to_f64()
+        let root=l.seed.lerp(digit_root(l,true,j),g)
+        let half=digit_root(l,true,j).add(digit_dir(l,true,j).mul(0.45*digit_len(true,j)))
+        let bend=l.seed.add(fan_fish(side,true,n/4.0).mul(0.445)).lerp(half,g)
+        // Fingers never quite rest. A slow wave runs across them.
+        let idle=0.13*s(t*1.35-n*0.85+id)+0.10*twitch(t*0.8,id+n+50.0)
+        let a=g*(grip*(if j==0 {0.55f64}else{1.0})+idle+shake*1.2*twitch(t,id+n+40.0))
+        let near=palm.times(spin(hinge,a*0.75))
+        let far=near.times(spin(hinge,(a*1.25+0.10*g).max(-0.12)))
+        let k=first+3+2*j
+        p.set(k,root,p.at(first+2,root,l.seed.lerp(l.end,g)),near)
+        p.set(k+1,bend,p.at(k,bend,root),far)
+    }
+}
+fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) {
+    let l=leg_rest(side)
+    let first=if side>0.0 {LEG_L}else{LEG_R}
+    let id=if side>0.0 {0.0f64}else{5.0}
+    let at=p.at(5,l.seed.lerp(l.root,g),joint(4,gb))
+    // Once planted, the legs hold their stance whatever the spine is doing.
+    let face=p3(0.10,-1.0,0.0).unit()
+    let plant=ramp(t,DROP-0.4,DROP+0.7)
+    let base=p.turn[5].blend(frame_of(p3(0.0,0.0,-1.0),face.mul(-1.0)),g*plant)
+    let kick=shake*(1.0-plant)
+    let step=0.10*side
+    let upper=base.times(spin(p3(0.0,1.0,0.0),g*(knee+step+kick*1.5*twitch(t,id+61.0)))).times(spin(p3(0.0,0.0,1.0),side*g*(0.10+0.16*knee)))
+    let lower=upper.times(spin(p3(0.0,1.0,0.0),-g*(knee+shin+step*1.2+kick*(1.0+twitch(t,id+63.0)))))
+    let fin=spin(p3(0.8,0.0,-0.5),-side*(0.12+0.18*s(t*4.1+side)))
+    let foot=lower.times(fin.blend(spin(p3(0.0,1.0,0.0),mix(-0.9,shin,plant)+kick*twitch(t,id+65.0)),g))
+    let bend=at.add(upper.turn(l.mid.sub(l.root)).mul(g*p.size))
+    let ankle=bend.add(lower.turn(l.end.sub(l.mid)).mul(g*p.size))
+    p.set(first,l.seed.lerp(l.root,g),at,upper)
+    p.set(first+1,l.seed.lerp(l.mid,g),bend,lower)
+    p.set(first+2,l.seed.lerp(l.end,g),ankle,foot)
+}
+
+// The longest flight is the breach. Its fastest drop leaves at 4.5 m/s,
+// with up to 0.1 s of emission delay, plus clearance below the surface.
+const SPRAY_LIFE:f64=1.04
+fn runoff(t:f64)->f64 {
+    let rise=0.64*ramp(t,LEAP+0.24,LEAP+0.75)*(1.0-ramp(t,18.2,19.7))
+    let landing=0.48*ramp(t,DROP+0.43,DROP+0.78)*(1.0-ramp(t,27.5,30.5))
+    rise+landing
+}
+@derive(Copy)
+struct Splash { at:P3=P3 {},age:f64=-1.0,power:f64=0.0 }
+fn Motion.splash(m:Motion,sec:f64,i:u64)->Splash {
+    let hit=m.events[i]
+    Splash {at:hit.at,age:sec-hit.sec,power:hit.power}
+}
+
+// Camera. It drops from the photograph's viewpoint to the water, keeps pace
+// with the trout, then waits at the pool before anything surfaces.
+@derive(Copy,Eq)
+struct View { at:P3=P3 {},yaw:f64=0.0,pitch:f64=0.419,dist:f64=9.85 }
+fn View.eye(v:View)->P3 {
+    let cp=c(v.pitch)
+    v.at.sub(p3(s(v.yaw)*cp,c(v.yaw)*cp,-s(v.pitch)).mul(v.dist))
+}
+fn Motion.chase(m:Motion,sec:f64)->View {
+    let t=story_clock(sec)
+    let sum=P3 {}
+    // Smooth the follow shot across the lips and the jump.
+    if t<15.6 {
+        for i in 0..17 {
+            let u=i.to_f64()-8.0
+            sum=sum.add(m.sample(sec+0.057*u).pos.mul(9.0-u.abs()))
+        }
+    }
+    let near=sum.mul(1.0/81.0)
+    let wait=p3(POOL_X,POOL_Y,curve([13.0f64,17.0,18.6,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[0.15f64,0.30,0.95,1.02,1.00,0.66,0.66,0.98,1.08,1.13],t))
+    let at=near.lerp(wait,ramp(t,12.4,15.6))
+    let yaw=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.10f64,0.42,0.70,1.02,0.46,0.22,0.16,0.10,-0.16,-0.10,0.10],t)
+    let pitch=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.42f64,0.34,0.30,0.26,0.30,0.36,0.26,0.10,0.12,0.16,0.10],t)
+    let dist=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,18.4,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[7.0f64,1.95,2.04,1.63,2.04,2.55,2.30,1.85,1.68,2.11,1.95,1.85,1.73,1.46,1.22],t)
+    View {at,yaw,pitch,dist}
+}
+fn View.toward(a:View,b:View,t:f64)->View {
+    View {at:a.at.lerp(b.at,t),yaw:mix(a.yaw,b.yaw,t),pitch:mix(a.pitch,b.pitch,t),dist:mix(a.dist,b.dist,t)}
+}
+// Where the water is broken, and how violently.
+fn Motion.wake_at(m:Motion,sec:f64,p:Pose)->(P3,f64) {
+    let t=story_clock(sec)
+    if t<20.0 {
+        let q=m.sample(sec)
+        let near=1.0-ramp((q.pos.z-waterline(q.pos)).abs(),0.12,0.6)
+        let contact=4.0*q.wet*(1.0-q.wet)
+        return (p.focus,near*contact.sqrt()*q.effort)
+    }
+    let calm=1.0-0.42*ramp(t,30.0,36.0)
+    (p.place[5],(0.62+0.6*bell(t,DROP+0.6,0.5))*calm*ramp(t,DROP+0.38,DROP+0.65))
+}
