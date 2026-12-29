@@ -494,3 +494,49 @@ test "only a single tap on the finished grin triggers one open and close cycle" 
     }
     assert st.gape_left==0.0 && st.story==53.22 && !st.pending
 }
+
+test "foam cells wrap across the noise atlas and have walls between hollows" {
+    let sites:[P3;144]=[p3(0.5,0.5,0.0);144]
+    let hollow=bubble(sites,0.5,0.5)
+    let wall=bubble(sites,1.0,0.5)
+    assert hollow.0==0.0 && hollow.1==1.0
+    assert wall.0==0.5 && wall.1==0.0
+    sites[0]=p3(0.24,0.86,0.0)
+    for i in 0..48 {
+        let u=i.to_f64()*0.25
+        assert bubble(sites,0.0,u)==bubble(sites,12.0,u)
+        assert bubble(sites,u,0.0)==bubble(sites,u,12.0)
+    }
+}
+
+fn stream_float(bytes:[u8],i:u64)->f64 {
+    let bits=bytes[i].to_u32() | (bytes[i+1].to_u32()<<8u32)
+        | (bytes[i+2].to_u32()<<16u32) | (bytes[i+3].to_u32()<<24u32)
+    std.f32.from_bits(bits).to_f64()
+}
+test "spray launches from both pools below the warped waterfall toes" {
+    let m=Mesh.new()
+    let seed:i64=546775
+    stream(mut m,mut seed)
+    let data=m.vertices.view_of()
+    let counts:[u64;2]=[0u64;2]
+    for i in 0..m.nv.to_u64() {
+        let off=i*20
+        if stream_float(data,off+12)!=6.0 {continue}
+        let x=stream_float(data,off)
+        let y=stream_float(data,off+4)
+        let d=lips(x,y)
+        let upper=y>11.6
+        let dist=if upper {d.1}else{d.0}
+        assert dist<0.0 && dist> -0.4
+        assert ((x-center(y))/(radius(y)+1.08)).abs()<0.55
+        let k=if upper {1u64}else{0u64}
+        counts[k]+=1
+        for j in 1..4 {
+            assert stream_float(data,off+20*j+12)==6.0+0.25*j.to_f64()
+            assert stream_float(data,off+20*j+16)==stream_float(data,off+16)
+        }
+    }
+    assert counts[0]>counts[1] && counts[1]>300
+    assert counts[0]+counts[1]<5000
+}

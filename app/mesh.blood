@@ -8,7 +8,7 @@ pub struct Mesh {
     nv: u32 = 0
     water: u32 = 0
     end_water: u32 = 0
-    row: [u32; 101] = [0u32; 101]
+    row: [u32; 151] = [0u32; 151]
     last: u32 = 0
 }
 fn Mesh.new() -> Mesh {

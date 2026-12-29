@@ -21,7 +21,7 @@ void main(){
   float out1=power*(.12+.95*seed.y*seed.y),up=power*(.9+2.7*seed.z*(1.-.55*seed.y));
   v=vec3(way*out1,up-9.81*t);
   p=burst.xyz+vec3(way*(.07+.13*k+out1*t),up*t-4.905*t*t);
-  r=(.0016+.0068*k*k*k)*sqrt(power)*smoothstep(0.,.02,t);
+  r=(.0016+.0068*k*k*k)*sqrt(power)*mix(1.,.72,smoothstep(7.,8.5,burst.y))*smoothstep(0.,.02,t);
   // Late drops shrink into the pool instead of crossing the silhouette.
   r*=1.-smoothstep(.50,.96,t);
   if(p.z<burst.z-.02)r=0.;

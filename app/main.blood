@@ -35,12 +35,36 @@ fn lips(x:f64,y:f64)->(f64,f64) {
 }
 fn drops(a:f64,b:f64)->f64 { fall(a/1.69)*1.7+fall(b/1.35)*0.93 }
 fn river_slope(y:f64)->f64 { 0.017*(y-7.0) }
+// Distance along the channel from the nearest impact. Negative values
+// are in the pool. Only the lower fall has room for a long tail of foam.
+fn boil(distance:f64,u:f64)->f64 {
+    let band=(1.0-smooth((distance+0.18)/0.52))*smooth((distance+1.15)/0.96)
+    band*(1.0-smooth((u.abs()-0.28)/0.33))
+}
+// Clusters of droplets share a launch site and phase. Four material
+// fractions encode the corners of each camera-facing quad. The low
+// bits of the seed identify individual drops in a burst.
+fn Mesh.splatter(mut m:Mesh,at:P3,seed:f64) {
+    for n in 0..6 {
+        let key=(seed*65535.0).floor()*8.0+n.to_f64()
+        let base=m.nv
+        for k in 0..4 {
+            m.vertex(at.x,at.y,at.z,6.0+0.25*k.to_f64(),key)
+        }
+        m.quad(base,base+1,base+2,base+3)
+    }
+}
+
 // A warped transverse coordinate keeps the two cataracts broken into strands.
 fn stream(mut m:Mesh,mut seed:i64) {
-    for j in 0..551 {
-        let y=1.0+j.to_f64()*0.05
-        for i in 0..101 {
-            let u=(i.to_f64()-50.0)/50.0
+    // Concentrate rows under the two falls and columns in the channel.
+    // The quiet reaches retain their original 5 cm spacing.
+    for j in 0..671 {
+        let row=j.to_f64()
+        let y=1.0+row*0.05-0.025*((row-130.0).max(0.0).min(120.0)+(row-290.0).max(0.0).min(120.0))
+        for i in 0..151 {
+            let v=(i.to_f64()-75.0)/75.0
+            let u=v*(0.68+0.32*v*v)
             let x=center(y)+u*(radius(y)+1.08)
             let ledges=lips(x,y)
             let a=ledges.0
@@ -50,26 +74,19 @@ fn stream(mut m:Mesh,mut seed:i64) {
             let upper_flow=smooth((b+3.05)/2.84)*(1.0-smooth((b-0.42)/1.54))
             let edge_loss=smooth((u.abs()-0.28)/0.48)
             let plume=(main_flow+upper_flow)*(1.0-edge_loss)
-            let impact=(1.0-smooth(a.abs()/1.05))+(1.0-smooth(b.abs()/0.82))
+            let pool=if y<11.6 {a}else{b*1.32}
+            let impact=boil(pool,u)
             let rivulets=noise((x-0.56*center(y))*3.25,y*0.86)
-            let foam=clamp(0.17+0.55*plume+0.14*impact+0.215*rivulets-0.14*edge_loss)
-            let ribs=0.082*noise(x*5.7,y*0.78)+0.032*noise(x*13.4,y*2.8)
+            let foam=clamp(0.17+0.53*plume+0.21*impact+0.155*rivulets-0.14*edge_loss)
+            let ribs=0.060*noise(x*4.2,y*0.78)+0.012*noise(x*9.4,y*2.8)
             // The central chute clears the sill first. Outside it the ledge
             // holds the bank-side water back so it cannot pierce the recess.
             let inset=smooth((0.85-(x-edge(y,-1.0)))/0.82)
             let sill=smooth((y-8.6)/0.45)*(1.0-smooth((y-10.25)/0.98))
             let z=drop*(1.0-inset*sill)+river_slope(y)+ribs*(0.38+plume)+0.046*noise(x*1.8,y*1.64)
-            m.grid(x,y,z,0.0,foam,i,j)
-            // Seed droplets at the two impact zones. Vertices of each drop
-            // carry the same phase, so they stay together during flight.
-            if impact>0.32 && foam>0.54 && rnd(mut seed)<0.48 {
-                let base=m.nv
-                let phase=rnd(mut seed)
-                let width=0.002+0.008*rnd(mut seed)
-                m.vertex(x,y,z,6.0,phase)
-                m.vertex(x+width,y,z+width*2.2,6.0,phase)
-                m.vertex(x-width,y,z+width*0.62,6.0,phase)
-                m.tri(base,base+1,base+2)
+            m.grid(x,y,z,0.875*impact,foam,i,j)
+            if pool< -0.04 && pool> -0.39 && impact>0.39 && rnd(mut seed)<0.32 {
+                m.splatter(p3(x,y,z),rnd(mut seed))
             }
         }
     }
