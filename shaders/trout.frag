@@ -187,9 +187,11 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c=mix(c,paint(.073,.094,.085)*(1.+.49*pore),.49*back);
  // Mucus runs along the relaxed long axis of each limb. The film
  // stays attached to the moving skin, even between bone transforms.
- float down=limb?aux:p.x;
- float lateral=p.y;
- if(limb)lateral-=sign(p.y)*(arm>.5?.126+.643*down:.060+.083*down);
+ // Keep the film continuous with the chest, then turn the
+ // rivulets down the length of the upper arm.
+ float forelimb=limb && arm>.5?smoothstep(.0,.19,aux):0.;
+ float down=mix(p.x,.445+aux,forelimb);
+ float lateral=p.y-sign(p.y)*.643*aux*forelimb;
  vec2 filmUV=mix(vec2(lateral+.28*p.z,down+.14*p.z),vec2(p.y+.25*p.x,-p.z+.12*p.x),head);
  filmUV.x+=.006*n(filmUV*vec2(2.9,1.3))+.0016*n(q*4.7);
  filmUV.x+=head*(.006*n(muzzle*2.25)+.004*mottling);
@@ -218,9 +220,10 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c=mix(c,paint(.22,.077,.088),head*.33*smoothstep(.18,.44,mottling)*smoothstep(-.1,.5,-v));
  // Carry the head's deep olive into the shoulders. Preserve a lighter
  // sternum and let the original trout markings show through at the sides.
- float shoulder=limb?1.-smoothstep(.12,.52,aux):1.-smoothstep(.48,.84,p.x);
- float flank=limb?.76:smoothstep(.012,.115,abs(p.y));
- float reach=(1.-head)*(limb?1.-smoothstep(.61,.80,aux):1.-smoothstep(.83,1.06,p.x));
+ float limbMask=limb?smoothstep(.0,.19,aux):0.;
+ float shoulder=mix(1.-smoothstep(.48,.84,p.x),1.-smoothstep(.12,.52,aux),limbMask);
+ float flank=mix(smoothstep(.012,.115,abs(p.y)),.76,limbMask);
+ float reach=(1.-head)*(1.-mix(smoothstep(.83,1.06,p.x),smoothstep(.61,.80,aux),limbMask));
  float shadeBody=reach*(.48+.32*shoulder+.20*flank);
  c=mix(c,c*vec3(.58,.68,.655)+hide*.055,shadeBody);
  float pattern=reach*(.22+.78*flank)*(.37+.63*shoulder)*(.8+.36*marbling);
@@ -285,10 +288,12 @@ void main(){
   hollow*=1.-.5*gash;
  }else if(kind==7){
   float x=mix(.42,.84,clamp((skin.x-.42)/.62,0.,1.));
-  o=trout(vec3(x,skin.y,0.),skin.z*.85+.12,0.);
-  corrupt(o,vec3(skin.x,skin.y,0.),skin.z*.7+.05,k);
-  // Fresh limbs are raw where they leave the body.
-  float raw=(1.-smoothstep(.0,.16,aux))*2.4*k*(1.-k)+.14*(1.-k)*step(aux,.79);
+  bool shaft=aux<.8;
+  o=trout(vec3(shaft?skin.x:x,skin.y,0.),shaft?skin.z:skin.z*.85+.12,0.);
+  corrupt(o,vec3(skin.x,skin.y,0.),shaft?skin.z:skin.z*.7+.05,k);
+  // Carry the torso colour across the girdles. A little flush
+  // travels out along the limb instead of marking a ring at the socket.
+  float raw=(arm>.5?.48*smoothstep(.0,.16,aux):.08)*k*(1.-k)*(1.-smoothstep(.03,.26,abs(aux-.52*k)));
   o.color=mix(o.color,paint(.62,.20,.18),clamp(raw,0.,.85));
   o.color=mix(o.color,paint(.13,.12,.13),.55*smoothstep(.74,.98,aux)*k);
  }else if(kind==1){
@@ -307,7 +312,10 @@ void main(){
   if(id==1){c=mix(c,paint(.86,.30,.10),smoothstep(.55,.85,b)*.9);}
   if(id==5||id==6||id==2)c=mix(c,paint(.92,.88,.78),(1.-smoothstep(.035,.075,skin.y))*.85);
   float tear=n(vec2(r*.23,b*.9+float(id)*.3))+.5*n(vec2(r*.9,b*2.7));
-  if(k>.05&&tear*k>.33-.17*b&&id!=1)discard;
+  // The paired fin membranes stretch between the digits. Preserve
+  // their roots and the load-bearing rays of the shrinking tail.
+  if(id==4)tear*=smoothstep(.52,.89,b);
+  if(k>.05&&tear*k>.33-.17*b&&id!=1&&id<5)discard;
   vec3 web=mix(paint(.20,.15,.16),paint(.44,.22,.21),smoothstep(-.1,.3,tear))*(.7+.5*ray);
   float vein=1.-smoothstep(.01,.05,abs(n(vec2(r*.6,b*1.1))));
   o.color=mix(c,web*(1.-.45*vein),k*.9);

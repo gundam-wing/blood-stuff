@@ -4,7 +4,7 @@ namespace winter
 struct Camera { yaw:f64=0.0,pitch:f64=0.419,zoom:f64=1.0,close:bool=false,ice:bool=false }
 
 @derive(Copy,Eq)
-enum Msg { Play,Trout,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Cancel,Wheel }
+enum Msg { Play,Hold,Seek,Trout,Detail,Ice,Plus,Minus,Reset,Down,Drag,Up,Cancel,Wheel }
 
 @derive(Copy)
 struct Touch { id:u32=0,x:f64=0.0,y:f64=0.0,down:bool=false }
@@ -71,6 +71,30 @@ fn init(mut st:State,mut cmds:web.Cmds<Msg>) {
     cmds.observe_resize(3,"#scene")
     st.wake(mut cmds)
 }
+// Scrub in playback seconds. The final idle loop stays at the right edge.
+const DURATION:f64=FINALE-RUN_GAIN
+fn time_label(seconds:f64)->str {
+    let ticks=(seconds.min(DURATION)*100.0).round().to_u64()
+    let whole=ticks/100
+    let digit=(ticks/10)%10
+    let last=ticks%10
+    "${whole}.${digit}${last}"
+}
+fn State.seek(mut st:State,seconds:f64) {
+    let sec=seconds.max(0.0).min(DURATION)
+    // Retain the river phase at the start of this replay. Seeking backward
+    // then forward restores waves, spray and the skeleton together.
+    st.time=(st.time-st.elapsed).max(0.0)+sec
+    st.elapsed=sec
+    st.story=story_clock(sec)
+    st.gloom=growth(st.story).dread
+    st.animated=false
+    st.glide=1.0
+    st.follow=true
+    st.hint=false
+    st.gape_left=0.0
+    st.tap=Touch {}
+}
 fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
     let redraw=true
     if msg==Msg.Trout || msg==Msg.Reset || msg==Msg.Detail || msg==Msg.Ice {
@@ -79,6 +103,8 @@ fn on(mut st:State,move msg:Msg,ev:web.Event,mut cmds:web.Cmds<Msg>) -> bool {
     }
     match msg {
         .Play => st.animated=!st.animated
+        .Hold => st.animated=false
+        .Seek => st.seek(std.num.parse_f64(ev.value) ?? st.elapsed)
         .Trout => {
             if st.offstage() {st.glide=1.0}else{st.glide_from_here()}
             st.cam=Camera {}
@@ -167,6 +193,7 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
             if st.lost {return false}
             let g=web.GpuBuf.new()
             let ready=st.ready
+            let before=st.elapsed.min(DURATION)
             let animate=st.animated && !st.cam.close
             let chasing=st.follow && st.story>=0.0 && !st.offstage()
             let night=if st.story<0.0 {0.0}else{growth(st.story).dread}
@@ -198,7 +225,7 @@ fn notify(mut st:State,kind:u32,id:u32,payload:str,mut cmds:web.Cmds<Msg>) -> bo
                 cmds.gpu_owned("#scene",move bytes)
             }
             if !st.ready || animate || gliding || st.gape_left>0.0 {st.wake(mut cmds)}
-            return ready!=st.ready
+            return ready!=st.ready || (!st.offstage() && before!=st.elapsed.min(DURATION))
         }
         .Resize(_,_) => {st.dirty=true;st.wake(mut cmds)}
         .Media(_,reduced) => {st.animated=!reduced;st.wake(mut cmds);return true}
@@ -223,6 +250,30 @@ fn icon(mut v:web.View<Msg>,id:str,label:str,msg:Msg,path:str,pressed:bool,hide:
         if msg==Msg.Detail || msg==Msg.Ice || msg==Msg.Trout {v.attr("aria-pressed",flag(pressed))}
         v.on_click(msg)
         v.svg("0 0 24 24") { v => v.svg_path(path) }
+    }
+}
+fn timeline(st:State,mut v:web.View<Msg>) {
+    let now=time_label(st.elapsed)
+    let end=time_label(DURATION)
+    let fill=(st.elapsed.min(DURATION)*1000.0/DURATION).round().to_u64()
+    v.div {v =>
+        v.id("timeline")
+        v.hidden(st.offstage())
+        v.span {v => v.text("${now}s")}
+        v.input {v =>
+            v.id("scrub")
+            v.attr("type","range")
+            v.attr("min","0")
+            v.attr("max",end)
+            v.attr("step","0.01")
+            v.aria_label("Animation time")
+            v.attr("aria-valuetext","${now} of ${end} seconds")
+            v.style_attr("--played:${fill/10}.${fill%10}%")
+            v.value_prop(now)
+            v.on_pointer_down(.Hold)
+            v.on_input(.Seek)
+        }
+        v.span {v => v.text("${end}s")}
     }
 }
 fn draw(st:State,mut v:web.View<Msg>) {
@@ -257,19 +308,23 @@ fn draw(st:State,mut v:web.View<Msg>) {
             v.div {v =>
                 v.id("hint")
                 v.attr("role","status")
-                v.hidden(st.ready && (!st.hint || st.cam.close || st.cam.ice))
+                v.hidden(st.ready && (!st.hint || st.offstage() || st.story>=0.0))
                 v.text(if st.lost {"Graphics paused"} else if !st.ready {"Growing the woodland…"} else {"Drag to orbit · Pinch or scroll to zoom"})
             }
-            v.nav {v =>
-                v.id("tools")
+            v.div {v =>
+                v.id("controls")
                 v.hidden(!st.ready)
-                icon(mut v,"play",if st.animated {"Pause"}else{"Play"},.Play,if st.animated {"M8 5v14M16 5v14"}else{"M7 5l11 7-11 7Z"},false,st.cam.close)
-                icon(mut v,"trout","Follow the trout",.Trout,"M2.5 12c3-4.6 9-5.6 13.500-1.500L21.500 7c-1 3.300-1 6.700 0 10l-5.500-3.500C11.500 17.600 5.500 16.600 2.500 12ZM7 11h.010M10.500 8.700c1 2.100 1 4.500 0 6.600",st.follow && !st.offstage() && st.story>=0.0,false)
-                icon(mut v,"detail",if st.cam.close {"Return to the waterfall"}else{"View leaf litter up close"},.Detail,"M6 18C0 5 14 8 20 3c1 13-4 19-14 15ZM3 21l12-12M9 15l.2-4M12 12l4-.2",st.cam.close,false)
-                icon(mut v,"ice",if st.cam.ice {"Return to the waterfall"}else{"View the icicles up close"},.Ice,"M12 2v20M9 5l3 3 3-3M9 19l3-3 3 3M3.34 7l17.32 10M4.4 11.1l4.1-1.1-1.1-4.1M19.6 12.9L15.5 14l1.1 4.1M3.34 17l17.32-10M4.4 12.9L8.5 14l-1.1 4.1M19.6 11.1L15.5 10l1.1-4.1",st.cam.ice,false)
-                icon(mut v,"minus","Zoom out",.Minus,"M5 12h14",false,false)
-                icon(mut v,"plus","Zoom in",.Plus,"M5 12h14M12 5v14",false,false)
-                icon(mut v,"reset","Reset view",.Reset,"M3 10a9 9 0 1 1 2 8M3 4v6h6",false,false)
+                timeline(st,mut v)
+                v.nav {v =>
+                    v.id("tools")
+                    icon(mut v,"play",if st.animated {"Pause"}else{"Play"},.Play,if st.animated {"M8 5v14M16 5v14"}else{"M7 5l11 7-11 7Z"},false,st.cam.close)
+                    icon(mut v,"trout","Follow the trout",.Trout,"M2.5 12c3-4.6 9-5.6 13.500-1.500L21.500 7c-1 3.300-1 6.700 0 10l-5.500-3.500C11.500 17.600 5.500 16.600 2.500 12ZM7 11h.010M10.500 8.700c1 2.100 1 4.500 0 6.600",st.follow && !st.offstage() && st.story>=0.0,false)
+                    icon(mut v,"detail",if st.cam.close {"Return to the waterfall"}else{"View leaf litter up close"},.Detail,"M6 18C0 5 14 8 20 3c1 13-4 19-14 15ZM3 21l12-12M9 15l.2-4M12 12l4-.2",st.cam.close,false)
+                    icon(mut v,"ice",if st.cam.ice {"Return to the waterfall"}else{"View the icicles up close"},.Ice,"M12 2v20M9 5l3 3 3-3M9 19l3-3 3 3M3.34 7l17.32 10M4.4 11.1l4.1-1.1-1.1-4.1M19.6 12.9L15.5 14l1.1 4.1M3.34 17l17.32-10M4.4 12.9L8.5 14l-1.1 4.1M19.6 11.1L15.5 10l1.1-4.1",st.cam.ice,false)
+                    icon(mut v,"minus","Zoom out",.Minus,"M5 12h14",false,false)
+                    icon(mut v,"plus","Zoom in",.Plus,"M5 12h14M12 5v14",false,false)
+                    icon(mut v,"reset","Reset view",.Reset,"M3 10a9 9 0 1 1 2 8M3 4v6h6",false,false)
+                }
             }
         }
     }

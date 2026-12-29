@@ -30,7 +30,17 @@ small span+span{font-size:1.68em;letter-spacing:.055em;margin-right:-.055em}
 main[aria-busy=true] header{visibility:hidden}
 footer,nav,button{display:flex;align-items:center}
 footer{flex-direction:column;gap:15px}
-nav{border:1px solid #fff4;background:#182020c9;border-radius:40px;padding:4px;backdrop-filter:blur(14px);pointer-events:auto}
+#controls{pointer-events:auto;color:#fffdf3;border:1px solid #fff4;background:#121b1cda;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:27px;padding:0 5px 5px;max-width:100%;box-shadow:0 5px 24px #0003}
+nav{justify-content:space-between}
+#timeline{display:flex;align-items:center;gap:10px;padding:0 10px;font:600 12px/1 system-ui;font-variant-numeric:tabular-nums}
+#timeline[hidden]+nav{margin-top:5px}
+#timeline span{width:6ch;text-align:right}
+#timeline span:last-child{color:#c1ccc9}
+#scrub{flex:1;width:0;min-width:0;cursor:pointer;height:44px;touch-action:none;appearance:none;-webkit-appearance:none;margin:0;background:linear-gradient(to right,#f2efdf var(--played),#ffffff42 var(--played)) center/100% 4px no-repeat}
+#scrub::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;background:#fffdf3;border-radius:50%;width:16px;height:16px;box-shadow:0 0 0 4px #ffffff20}
+#scrub::-moz-range-thumb{background:#fffdf3;border-radius:50%;border:0;width:16px;height:16px;box-shadow:0 0 0 4px #ffffff20}
+#scrub:focus-visible{outline:2px solid #f2efdf;outline-offset:1px;border-radius:5px}
+@media(min-width:700px){#controls{width:min(480px,90vw)}#controls:has(#timeline[hidden]){width:auto}}
 button{background:none;color:inherit;border:none;cursor:pointer;border-radius:60px;height:44px;min-width:min(45px,12.2vw);justify-content:center;touch-action:manipulation}
 button[aria-pressed=true]{background:#f2efdf;color:#202720}button:hover{box-shadow:inset 0 0 0 1px #fff7}
 button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
@@ -40,7 +50,7 @@ button svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:1.7
 #scene[data-bw-gpu=none]+main #unsupported{display:block!important;max-width:32ch;line-height:1.5;text-align:center;margin:auto}
 @media(max-height:440px){main{--inset:12px;padding-bottom:10px}header{font-size:82.5px}footer{gap:6px}}
 </style></head><body>
-<div data-bw-island="winter" data-bw-mode="mount" data-bw-on="load" data-bw-src="winter.wasm?rev=26"></div>
+<div data-bw-island="winter" data-bw-mode="mount" data-bw-on="load" data-bw-src="winter.wasm?rev=36"></div>
 <script type="module" src="blood-gpu.min.js"></script>
 <script type="module" src="blood-dom.min.js"></script>
 </body></html>
