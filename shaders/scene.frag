@@ -103,16 +103,21 @@ void main(){
   float seams=smoothstep(.16,.51,-surge-.34*boil-.25*roil);
   fill-=.19*seams*pool*(1.-impact)*core;
   // Show the wet cut against white water, with a broken foam edge.
-  float cut=wash.x*(.91+.51*lace+.18*roil);
-  float comb=wash.y*(1.+.39*roil+.42*lace);
-  fill+=.70*comb-1.06*cut;
+  float cut=min(1.2,wash.x)*(.91+.51*lace+.18*roil);
+  float comb=min(1.2,wash.y)*(1.+.39*roil+.42*lace);
+  // Thin sections of the rising sheet reflect the bank between
+  // streaks of foam instead of saturating to solid white.
+  float filmEdge=smoothstep(.08,.72,wash.y)*(1.-smoothstep(.32,.96,N.z));
+  fill+=.48*comb-1.06*cut-filmEdge*(.48+.30*pocket-.28*fizz-.34*lace);
   float foam=smoothstep(.27,.69,fill);
   float fringe=smoothstep(.13,.43,fill)*(1.-smoothstep(.43,.68,fill));
   float web=fringe*(.17*film+.16*fizz+.29*spindrift);
   foam=mix(foam,1.,clamp(web,0.,1.));
   // Ripples pick up a broken reflection of the dark banks and cool sky.
   vec3 meanN=normalize(vec3(.19*surge,-2.35*lip,1.));
-  vec3 surface=normalize(mix(N,meanN,.78)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
+  // Roll reflections over the steep displaced faces of a breaking wave.
+  float broken=smoothstep(.04,.75,wash.x+wash.y);
+  vec3 surface=normalize(mix(N,meanN,.78-.51*broken)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
   float fresnel=pow(1.-clamp(dot(surface,V),0.,1.),3.);
   vec2 ray=clamp(screen+vec2(.038*roil,.084+.054*surge)+surface.xy*.06,vec2(.002),vec2(.998));
   // Open water has nothing behind it in the bank layer. Carry the ray on up
@@ -133,7 +138,8 @@ void main(){
   froth+=.069*(surface.z-.78)+.21*boil*impact+.022*sheetFace+.047*crown*pool;
   water+=.065*lace+.05*surge+.055*fresnel+.025*grain;
   water*=1.-.44*clamp(cut,0.,1.);
-  froth+=.30*comb+.18*wash.y*fizz-.19*cut;
+  water=mix(water,vec3(.64,.77,.82)+.21*grain+.13*fizz,.64*filmEdge);
+  froth+=.10*comb+.24*min(1.,wash.y)*fizz-.19*cut-.15*filmEdge;
   rgb=mix(water,froth,foam);
   rgb+=.057*web+.075*smoothstep(.29,.55,lace)*smoothstep(.24,.66,tint);
   // The trout is drawn to its own target. Look it up through the refracting

@@ -70,7 +70,6 @@ const FINALE:f64=46.0-LEAD
 const POOL_X:f64=-0.72
 const POOL_Y:f64=6.75
 const LEAP:f64=17.0
-const DROP:f64=26.2-LEAD
 
 // Retiming controls the camera, lighting and transformation. All physical
 // movement and water contact use unscaled playback seconds.
@@ -88,12 +87,12 @@ struct Growth { body:f64=0.0,arms:f64=0.0,legs:f64=0.0,head:f64=0.0,hoses:f64=0.
 fn growth(t:f64)->Growth {
     let u=t+LEAD
     Growth {
-        body:curve([20.6f64,21.6,23.2,25.0,28.0],[0.0f64,0.145,0.46,0.76,1.0],u)
-        arms:curve([20.9f64,21.6,23.2,25.0,26.5],[0.0f64,0.143,0.49,0.79,1.0],u)
-        // Start drawing the pelvic fins out just behind the widening
-        // torso, then ease back onto the original landing track.
-        legs:curve([21.4f64,22.0,23.2,24.4,25.4,26.4],[0.0f64,0.143,0.408,0.644,0.81,1.0],u)
-        head:clamp((u-22.1)/8.9)
+        // Open chest and hands first. The feet unfurl on the way down,
+        // with full segment lengths before they have to support weight.
+        body:curve([20.6f64,21.6,23.4,24.7,28.0],[0.0f64,0.143,0.57,0.86,1.0],u)
+        arms:curve([20.9f64,21.6,23.4,24.7,26.5],[0.0f64,0.143,0.62,0.90,1.0],u)
+        legs:curve([21.4f64,22.0,23.4,24.55,26.4],[0.0f64,0.143,0.47,0.86,1.0],u)
+        head:curve([21.9f64,23.4,24.7,27.0,31.0],[0.0f64,0.34,0.63,0.86,1.0],u)
         hoses:clamp((u-27.8)/5.0)
         dread:0.34*ramp(t,13.4,17.0)+0.66*ramp(t,17.0,21.2)
     }
@@ -145,6 +144,11 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
     let p=Pose {size,grown:g,beat_phase:heartbeat(swim)}
     let fit=ramp(t,23.5,28.0)*(1.0-0.75*ramp(t,27.5,31.0))*(1.0-0.75*ramp(t,33.0,36.0))
     let q=m.sample(sec)
+    let hit=m.events[3]
+    let age=if hit.sec>0.0 {sec-hit.sec}else{-1.0}
+    let plant=m.impact.plant(hit.at.z)
+    let load=age-plant
+    let crush=ramp(load,0.0,0.14)*(1.0-ramp(load,0.14,0.57))
     // The final thrust dies away as the shoulders spread. There is no
     // second wave of tail beats after the trout has left the water.
     let beat=6.2831853*q.cycles
@@ -158,7 +162,12 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
         let u=(reach[k-1]+reach[k])*0.5
         let at=sec+(0.39-u)*mix(0.055,0.26,q.wet)
         let dir=m.sample(at-0.07).vel.add(m.sample(at).vel.mul(2.0)).add(m.sample(at+0.07).vel)
-        let tail=dir.unit().mul(-1.0).lerp(p3(0.0,0.0,-1.0),ramp(sec,6.72,7.01)).unit()
+        // The spine straightens from head to tail after the last kick.
+        // Let the tail whip past center before it trails the new pelvis.
+        let lag=sec-0.17*u
+        let bend=-0.27*bell(lag,7.08,0.20)+0.45*u*bell(lag,7.27,0.12)
+        let shaft=p3(bend,0.14*bell(lag,7.20,0.23),-1.0).unit()
+        let tail=dir.unit().mul(-1.0).lerp(shaft,ramp(sec,6.72,7.01)).unit()
         line[k]=line[k-1].add(tail.mul((reach[k]-reach[k-1])*size))
     }
     // One extra stroke follows the middle-pool kick through the air.
@@ -186,6 +195,7 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
         +1.24*ramp(swim,15.8,17.0)*(1.0-ramp(swim,17.5,20.4))
     // The upright skeleton, folded at first and hauled straight later.
     let hunch=curve([25.0f64,26.8,28.2,31.0,35.0,36.5,38.4,41.5,43.0],[0.35f64,1.0,1.55,1.25,0.22,0.18,-0.30,-0.18,0.10],t)
+    hunch+=0.91*crush+0.45*ramp(age,0.05,0.30)*(1.0-ramp(t,25.4,27.3))
     let breath=s(t*1.75)*0.022*(1.0+1.2*ramp(t,27.0,29.0)*(1.0-ramp(t,33.0,37.0)))
     let face=p3(0.10,-1.0,0.0).unit()
     let stand=frame_of(p3(0.0,0.0,-1.0),face.mul(-1.0))
@@ -202,7 +212,7 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
     let folds=[4.0f64,16.0,27.0,31.0,25.0,15.0,7.0,5.0,2.0,0.0,-3.0,-5.0]
     // Hold the tail higher for balance on landing, then relax it as
     // the torso rises. The same fish-to-husk blend drives this lift.
-    let counterbalance=0.20*(1.0-wake)
+    let counterbalance=0.20*(1.0-wake)+0.34*crush
     let turn:[Quat;12]=[Quat {};12]
     for k in 0..12 {
         let n=k.to_f64()
@@ -214,7 +224,7 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
         let fish=frame_of(tail,up).times(spin(p3(1.0,0.0,0.0),roll))
         let curl=(bends[k]+hunch*folds[k])*0.01745329+breath*(if k==3 {1.0f64}else if k==4 {-0.8}else{0.1})
         if k==0 {
-            let thrown=0.52*ramp(t,22.8,24.8)*(1.0-ramp(t,25.0,28.0))
+            let thrown=0.50*ramp(t,22.3,23.7)*(1.0-ramp(t,23.7,25.0))
             curl=mix(curl-thrown+0.35*ramp(t,27.0,29.0),1.5708-lift,wake)-0.30*bell(t,39.3,1.2)
         }
         if k>6 {
@@ -227,26 +237,25 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
         let sway_angle=if k>5 {
             0.19*ramp(n,5.0,9.0)+0.15*ramp(n,6.0,11.0)*s(t*0.7-n*0.8)
         }else if k>1 {0.05*s(t*0.62+n*0.4)}else{0.0}
-        let husk=spin(p3(0.0,0.0,1.0),yaw*follow*wake+shake*0.55*twitch(t,n+20.0))
+        // Unwind the shoulders against the pelvis as the arms fan out.
+        let twist=0.38*bell(t,23.48,0.88)*(1.0-2.0*ramp(n,2.0,6.0))
+        let husk=spin(p3(0.0,0.0,1.0),twist+yaw*follow*wake+shake*0.55*twitch(t,n+20.0))
             .times(stand)
             .times(spin(p3(0.0,1.0,0.0),-curl-shake*nerves*twitch(t,n)))
             .times(spin(p3(1.0,0.0,0.0),tilt*(if k==0 {1.0f64}else if k==1 {0.45}else{0.0})))
             .times(spin(p3(0.0,0.0,1.0),sway_angle))
-        turn[k]=fish.blend(husk,ramp(t,21.6+0.05*n,24.9+0.09*n))
+        turn[k]=fish.blend(husk,ramp(t,21.6+0.05*n,24.1+0.055*n))
     }
-    // Knees set the height of the pelvis once the feet are on the stream bed.
-    let knee=curve([22.0f64,24.0,26.4,27.05,28.4,31.0,35.0,60.0],[0.10f64,0.42,0.22,0.92,0.80,0.74,0.27,0.27],t)
+    // Tuck at the apex and reach down before entry. Once the feet
+    // catch, actual hip height sets knee flexion through the IK below.
+    let knee=curve([22.0f64,23.6,24.7,25.4,28.4,31.0,35.0,60.0],[0.10f64,1.17,0.25,0.87,0.80,0.74,0.27,0.27],t)
         +0.012*s(t*0.8)*wake+0.16*shake*twitch(t,60.0)
     let shin=knee*1.02
     let brace=ramp(t,26.9,30.0)
     let sink=0.098*brace*(0.20+0.80*ramp(0.93-knee,0.0,0.65))
-    let height=-0.30+size*0.40*(c(knee)+c(shin))-sink
-    // Transfer the lift into the lengthening spine. The hips sink
-    // continuously after the apex while the feet reach for the bed.
-    let settle=DROP+0.62-RUN_GAIN
-    let fall=ramp(sec,m.apex,settle)
+    let height=mix(0.21,-0.30+size*0.40*(c(knee)+c(shin))-sink,ramp(t,25.5,28.4))
     let rest=p3(POOL_X+0.012*s(t*0.41)*wake-0.050*brace,POOL_Y,height)
-    let hips=bent[6].lerp(rest,fall)
+    let hips=if age>0.0 {m.impact.absorb(age,plant,rest)}else{bent[6]}
     let g_joint:[P3;11]=[P3 {};11]
     for k in 0..11 { g_joint[k]=joint(k,gb) }
     let spine:[P3;11]=[P3 {};11]
@@ -260,19 +269,23 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
     }
     p.set(0,joint(0,gb),spine[0],turn[0])
     for k in 1..12 { p.set(k,g_joint[k-1],spine[k-1],turn[k]) }
-    let held=ramp(sec,m.apex,m.apex+0.68)
-    if held<1.0 {
-        let shift=q.pos.sub(p.body_center()).mul(1.0-held)
-        for k in 0..12 {
-            p.set(k,joint(if k==0 {0}else{k-1},gb),p.place[k].add(shift),turn[k])
+    p.skull(swim,eye,gh,wake,shake)
+    for side in [1.0f64,-1.0] {
+        p.arm(t,swim,side,ripen(g.arms),gb,shake,beat,load)
+        p.leg(t,side,ripen(g.legs),gb,knee,shin,shake,ramp(age,0.0,plant))
+    }
+    if age<=0.0 {
+        // Translate the complete rig together, including the jaw and
+        // fingertips, after accounting for the new limb mass.
+        let shift=q.pos.sub(p.body_center())
+        for k in 0..BONES {
+            p.place[k]=p.place[k].add(shift)
+            p.bones[k*8]+=shift.x.to_f32()
+            p.bones[k*8+1]+=shift.y.to_f32()
+            p.bones[k*8+2]+=shift.z.to_f32()
         }
     }
     p.focus=p.place[4]
-    p.skull(swim,eye,gh,wake,shake)
-    for side in [1.0f64,-1.0] {
-        p.arm(t,swim,side,ripen(g.arms),gb,shake,beat)
-        p.leg(t,side,ripen(g.legs),gb,knee,shin,shake)
-    }
     p
 }
 // A short voluntary gape layered on top of the standing, breathing pose.
@@ -316,7 +329,7 @@ fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
 fn arm_twitch(t:f64,id:f64)->f64 {
     0.50*twitch(t,id)+0.25*(twitch(t-0.065,id)+twitch(t+0.065,id))
 }
-fn Pose.arm(mut p:Pose,t:f64,swim:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) {
+fn Pose.arm(mut p:Pose,t:f64,swim:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64,load:f64) {
     let l=arm_rest(side)
     let first=if side>0.0 {ARM_L}else{ARM_R}
     let id=if side>0.0 {0.0f64}else{11.0}
@@ -328,11 +341,19 @@ fn Pose.arm(mut p:Pose,t:f64,swim:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) 
     let back=ramp(gb,0.44,1.0)
     let at=p.at(1,anchor,joint(0,gb)).lerp(mid,front).lerp(p.at(3,anchor,joint(2,gb)),back)
     let base=p.turn[1].blend(p.turn[2],front).blend(p.turn[3],back)
-    let late=0.35*(if side>0.0 {0.0f64}else{1.0})
+    let late=mix(0.22,0.35,ramp(t,25.0,27.0))*(if side>0.0 {0.0f64}else{1.0})
     let u=t-late
     let drop=curve([22.0f64,24.0,25.8,27.0,29.0,32.0,36.0,38.4,40.0,42.0,44.0],[0.0f64,-0.62,-0.30,-0.10,0.42,0.40,0.56,0.50,-0.02,0.10,0.58],u)
     let swing=curve([22.0f64,24.0,25.8,27.2,29.0,32.0,36.0,39.0,41.0,44.0],[0.0f64,-0.35,0.50,1.05,0.90,0.72,0.16,-0.12,-0.10,0.16],u)
     let flex=curve([22.0f64,23.6,25.4,27.2,29.0,32.0,36.0,39.2,41.2,44.0],[0.0f64,1.45,1.05,0.35,0.55,0.80,0.36,0.78,0.70,0.38],u)
+    // Reach asymmetrically, then let the elbows and wrists follow
+    // the chest into the catch a few frames apart.
+    let reach=bell(u,24.08,0.78)
+    let swing_back=load-0.04*late
+    let catch_arm=ramp(swing_back,0.0,0.21)*(1.0-ramp(swing_back,0.21,0.74))
+    drop+=(-0.10+0.40*side)*reach+0.65*catch_arm
+    swing+=(0.31+0.32*side)*reach+0.59*catch_arm
+    flex+=(-0.77+0.20*side)*reach+0.38*catch_arm
     let upper=base.times(spin(p3(0.0,1.0,0.0),g*(swing+shake*0.9*arm_twitch(t,id+31.0)+0.025*s(t*0.9+id))))
         .times(spin(p3(0.0,0.0,1.0),-side*g*(drop+shake*0.7*arm_twitch(t,id+33.0)+0.018*s(t*1.75))))
     let hinge=l.across.mul(side)
@@ -341,6 +362,7 @@ fn Pose.arm(mut p:Pose,t:f64,swim:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) 
     let flare=0.20+0.26*s(beat*0.5+0.8*side)+0.65*bell(swim,10.4,1.1)+0.5*bell(swim,17.6,0.7)-0.55*bell(swim,12.3,0.6)
     let fin=spin(p3(0.75,0.0,-0.6),-side*flare).times(spin(p3(0.0,1.0,0.0),0.16*s(beat*0.5)))
     let limp=curve([24.0f64,26.0,28.0,32.0,36.0,39.0,41.0,44.0],[0.9f64,-0.4,-0.7,0.35,0.42,-0.55,-0.45,0.40],u)
+    limp-=0.78*ramp(swing_back,0.06,0.25)*(1.0-ramp(swing_back,0.25,0.88))
     let palm=fore.times(fin.blend(spin(hinge,limp+shake*arm_twitch(t,id+37.0)),g))
     let elbow=at.add(upper.turn(l.mid.sub(l.root)).mul(g*p.size))
     let wrist=elbow.add(fore.turn(l.end.sub(l.mid)).mul(g*p.size))
@@ -363,7 +385,7 @@ fn Pose.arm(mut p:Pose,t:f64,swim:f64,side:f64,g:f64,gb:f64,shake:f64,beat:f64) 
         p.set(k+1,bend,p.at(k,bend,root),far)
     }
 }
-fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) {
+fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64,brace:f64) {
     let l=leg_rest(side)
     let first=if side>0.0 {LEG_L}else{LEG_R}
     let id=if side>0.0 {0.0f64}else{5.0}
@@ -373,10 +395,10 @@ fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) 
     let at=p.at(5,socket,joint(4,gb))
     // Once planted, the legs hold their stance whatever the spine is doing.
     let face=p3(0.10,-1.0,0.0).unit()
-    let plant=ramp(t,24.0,26.82)
+    let plant=ramp(t,23.3,24.7)
     let base=p.turn[5].blend(frame_of(p3(0.0,0.0,-1.0),face.mul(-1.0)),g*plant)
     let kick=shake*(1.0-plant)
-    let step=0.10*side
+    let step=side*(0.10+0.21*ramp(t,23.1,24.7)+0.48*bell(t,23.95,0.46))
     let upper=base.times(spin(p3(0.0,1.0,0.0),g*(knee+step+kick*1.5*twitch(t,id+61.0)))).times(spin(p3(0.0,0.0,1.0),side*g*(0.10+0.16*knee+0.64*(1.0-g))))
     let lower=upper.times(spin(p3(0.0,1.0,0.0),-g*(knee+shin+step*1.2+kick*(1.0+twitch(t,id+63.0)))))
     let fin=spin(p3(0.8,0.0,-0.5),-side*(0.12+0.18*s((t-LEAD)*4.1+side)+0.32*gb))
@@ -384,7 +406,6 @@ fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) 
     // Solve the two fixed-length bones after landing. Choose lateral
     // knee placement separately from the footprint, then intersect the
     // projected thigh and shin circles in the vertical forward plane.
-    let brace=ramp(t,26.9,29.6)
     if brace>0.0 {
         let down=p3(0.0,0.0,-1.0)
         let out=down.cross(face)
@@ -394,12 +415,12 @@ fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) 
         let halfStance=0.267
         let kneeSpread=0.152
         let toeAngle=0.39
-        let boot=p3(POOL_X,POOL_Y,-0.307).add(out.mul(side*halfStance)).add(face.mul(0.014+side*0.222))
+        let boot=p3(POOL_X,POOL_Y,BED).add(out.mul(side*halfStance)).add(face.mul(0.014+side*0.222))
         let delta=boot.sub(at)
         let reach=delta.dot(face)
         let depth=delta.dot(down)
         let span=(reach*reach+depth*depth).sqrt()
-        let length=l.mid.sub(l.root).norm()*p.size
+        let length=l.mid.sub(l.root).norm()*p.size*g
         let lateral=side*kneeSpread+0.030-at.sub(p3(POOL_X,POOL_Y,0.0)).dot(out)
         let hind=delta.dot(out)-lateral
         let along=(span*span+hind*hind-lateral*lateral)/(2.0*span)
@@ -419,8 +440,8 @@ fn Pose.leg(mut p:Pose,t:f64,side:f64,g:f64,gb:f64,knee:f64,shin:f64,shake:f64) 
     p.set(first+2,l.seed.lerp(l.end,g),ankle,foot)
 }
 
-// The longest flight is the breach. Its fastest drop leaves at 4.5 m/s,
-// with up to 0.1 s of emission delay, plus clearance below the surface.
+// Both pool bursts launch drops at up to 4.5 m/s after 0.10 s.
+// The later cavity jets have less speed and drain inside this window.
 const SPRAY_LIFE:f64=1.04
 fn Motion.runoff(m:Motion,sec:f64)->f64 {
     let t=story_clock(sec)
@@ -464,7 +485,20 @@ fn Motion.chase(m:Motion,sec:f64)->View {
     let yaw=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.10f64,0.42,0.70,1.02,0.46,0.22,0.16,0.10,-0.16,-0.10,0.10],camera)
     let pitch=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,20.0,26.0,31.0,38.0],[0.42f64,0.34,0.30,0.26,0.30,0.36,0.26,0.10,0.12,0.16,0.10],camera)
     let dist=curve([0.0f64,3.4,6.0,9.0,11.2,13.4,16.0,18.4,22.0,26.0,28.0,31.0,36.0,42.0,50.0],[7.0f64,1.95,2.04,1.63,2.04,2.55,2.30,1.85,1.68,2.11,1.95,1.85,1.73,1.46,1.22],camera)
-    View {at,yaw,pitch,dist}
+    // Lead the fast ascent, then follow the fall with a softer pan.
+    // Stay wide long enough to see the surface open and close again.
+    let wide=ramp(sec,6.74,m.apex-0.10)*(1.0-ramp(sec,m.events[3].sec+0.12,9.45))
+    let lift=ramp(sec,6.98,m.apex-0.02)*(1.0-ramp(sec,m.apex+0.03,m.events[3].sec+0.17))
+    at.x-=0.16*ramp(sec,6.48,7.04)*(1.0-ramp(sec,7.04,m.apex+0.3))
+    at.z=mix(at.z,0.52+1.38*lift,wide)
+    let frame=2.38-0.39*lift-0.25*ramp(sec,m.events[3].sec,m.events[3].sec+0.46)
+    // Look down into the pool as the hands rake through it. Leave
+    // space below the fingertips for the wake and playback controls.
+    let crouch=ramp(sec,8.30,9.60)*(1.0-ramp(sec,14.2,17.5))
+    let skim=ramp(sec,17.6,19.7)*(1.0-ramp(sec,22.3,24.8))
+    at.z-=curve([8.30f64,9.6,14.2,16.4,19.7,22.3,24.8],[0.0f64,0.33,0.33,0.21,0.34,0.34,0.0],sec)
+    View {at,yaw:yaw+0.24*wide,pitch:pitch+0.12*crouch,
+        dist:mix(dist,frame,wide)+0.25*crouch+0.40*skim}
 }
 fn View.toward(a:View,b:View,t:f64)->View {
     View {at:a.at.lerp(b.at,t),yaw:mix(a.yaw,b.yaw,t),pitch:mix(a.pitch,b.pitch,t),dist:mix(a.dist,b.dist,t)}
@@ -485,14 +519,13 @@ fn Motion.parting(m:Motion,sec:f64)->(P3,P3) {
 }
 // Where the water is broken, and how violently.
 fn Motion.wake_at(m:Motion,sec:f64,p:Pose)->(P3,f64) {
-    let t=story_clock(sec)
     if sec<m.events[3].sec {
         let q=m.sample(sec)
         let near=1.0-ramp((q.pos.z-waterline(q.pos)).abs(),0.12,0.6)
         let contact=4.0*q.wet*(1.0-q.wet)
         return (p.focus,near*contact.sqrt()*q.effort)
     }
-    let calm=1.0-0.42*ramp(t+LEAD,30.0,36.0)
     let age=sec-m.events[3].sec
-    (m.events[3].at.lerp(p.place[5],ramp(age,0.0,0.6)),(0.62+0.6*bell(age,0.2,0.38))*calm*ramp(age,0.0,0.14))
+    // The impact subsides into separate wakes at the legs.
+    (m.events[3].at,1.14*ramp(age,0.0,0.14)*(1.0-ramp(age,0.32,1.05)))
 }

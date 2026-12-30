@@ -59,12 +59,14 @@ fn Mesh.splatter(mut m:Mesh,at:P3,seed:f64) {
 fn stream(mut m:Mesh,mut seed:i64) {
     // Concentrate rows under the two falls and columns in the channel.
     // The quiet reaches retain their original 5 cm spacing.
-    for j in 0..671 {
-        let row=j.to_f64()
+    // Halve row spacing through the stance and hand sweeps as well.
+    for j in 0..721 {
+        let row=j.to_f64()-0.5*(j.to_f64()-80.0).max(0.0).min(100.0)
         let y=1.0+row*0.05-0.025*((row-130.0).max(0.0).min(120.0)+(row-290.0).max(0.0).min(120.0))
         for i in 0..151 {
             let v=(i.to_f64()-75.0)/75.0
-            let u=v*(0.68+0.32*v*v)
+            let fine=ramp(y,4.5,5.7)*(1.0-ramp(y,7.2,8.0))
+            let u=v*(0.68+0.32*v*v-0.24*fine*(1.0-v*v))
             let x=center(y)+u*(radius(y)+1.08)
             let ledges=lips(x,y)
             let a=ledges.0
