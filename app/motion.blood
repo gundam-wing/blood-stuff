@@ -42,11 +42,15 @@ struct Stroke {
     pos:P3=P3 {},vel:P3=P3 {},cycles:f64=0.0,effort:f64=0.0,wet:f64=0.0
 }
 @derive(Copy)
-struct Contact { at:P3=P3 {},sec:f64=0.0,power:f64=0.0 }
+struct Contact {
+    at:P3=P3 {},sec:f64=0.0,power:f64=0.0
+    // Only a waterfall exit has a sustained, directional release.
+    heading:P3=P3 {},release:f64=0.0
+}
 struct Motion {
     path:Vec<Stroke>
     apex:f64
-    events:[Contact;6]=[Contact {};6]
+    events:[Contact;8]=[Contact {};8]
 }
 
 fn cap(v:P3,limit:f64)->P3 { v.mul(limit/v.norm().max(limit)) }
@@ -131,6 +135,8 @@ fn simulate()->Motion {
     m.events[3]=m.landing()
     m.events[4]=m.crossing(3.50,3.90,true)
     m.events[5]=m.crossing(4.11,4.55,false)
+    m.events[6]=m.spill(2.50,2.72)
+    m.events[7]=m.spill(4.62,4.82)
     m
 }
 fn Motion.sample(m:Motion,sec:f64)->Stroke {
@@ -188,6 +194,19 @@ fn Motion.crossing(m:Motion,start:f64,end:f64,rising:bool)->Contact {
     let b=m.nose(sec+STEP)
     let speed=((b.z-waterline(b))-(a.z-waterline(a))).abs()/(2.0*STEP)
     Contact {at:m.nose(sec),sec,power:(0.27+0.19*speed).min(1.25)}
+}
+
+// Follow the shoulder of each fall from the first snout crossing to
+// the last wet slice. Keep the launch direction stable while the tail
+// sweeps through. This is evaluated once, independent of playback rate.
+fn Motion.spill(m:Motion,start:f64,end:f64)->Contact {
+    let hit=m.crossing(start,end,true)
+    let dt=STEP
+    while dt<0.40 && m.sample(hit.sec+dt).wet>0.001 {dt+=STEP}
+    let v=m.sample(hit.sec+0.5*dt).vel
+    hit.heading=p3(v.x,v.y,0.0).unit()
+    hit.release=dt
+    hit
 }
 
 // A single burst between the ankles as they enter the pool. This can

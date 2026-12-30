@@ -230,6 +230,32 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c*=1.-.48*o.marks.x*pattern;
  c=mix(c,paint(.63,.634,.522),.094*o.marks.y*pattern);
  c=mix(c,paint(.47,.184,.09),.35*o.marks.z*pattern);
+ if(arm<.5 && p.x>.60 && p.x<1.22){
+  float d=abs(p.y);
+  float ventral=smoothstep(-.008,.034,-p.z);
+  float base=smoothstep(.82,.964,p.x)*(1.-smoothstep(.022,.070,d));
+  float medial=smoothstep(.03,.115,aux)*(1.-smoothstep(.17,.30,aux));
+  c*=1.-.50*base*(1.-.78*medial);
+
+  float angle=sqrt(d*d+.000065);
+  float arc=p.x-.62*angle+2.55*angle*angle+.004*sin(46.*p.y)+.002*warp.x;
+  float track=d-.044-.23*(p.x-.786)+.004*warp.y;
+  float tendon=exp(-pow(abs(track)/.012,2.));
+  float zone=ventral*exp(-pow(abs(p.x-.795)/.12,2.));
+  float groove=0.;
+  for(int j=0;j<4;j++){
+   float b=float(j);
+   float h=arc-(.698+.040*b-.00083*b*b);
+   groove+=exp(-pow(abs(h-.014)/.0044,2.));
+  }
+  float inner=1.-smoothstep(-.014,.012,track);
+  float fibre=n(vec2(track*72.,p.x*2.));
+  c=mix(c,paint(.061,.152,.13)*(.75+.53*marbling),.48*zone*(1.-inner));
+  c=mix(c,paint(.57,.55,.406)*(.86+.60*fibre),.48*zone*tendon);
+  c*=1.-zone*(.54*groove*inner+.32*exp(-pow(abs(track+.015)/.006,2.)));
+  o.height+=k*zone*(.0019*tendon-.0014*groove*inner);
+
+ }
  o.color=mix(o.color,c,k);
  o.metal=mix(o.metal,.017+.042*mantle,k);
  o.rough=mix(o.rough,clamp(.365-.11*mantle+.085*pore-.09*veins+.10*groove*plates,.21,.57),k);
@@ -481,6 +507,7 @@ void main(){
  vec3 ember=normalize(vec3(.72,.62,.12));
  float rim=pow(1.-shy,2.4)*max(dot(N,ember)*.7+.45,0.);
  float sheltered=kind==3?1.-.82*k:1.;
+ if((kind==0 || kind==7)&&arm<.5)rim*=1.-.94*smoothstep(.81,.94,rest.x)*(1.-smoothstep(.025,.072,abs(rest.y)));
  rim*=sheltered;
  c+=dread*dread*rim*vec3(.62,.045,.028)*.95*mix(.35,1.,hollow);
  vec3 cold=normalize(vec3(-.85,.40,.25));
@@ -489,6 +516,11 @@ void main(){
   vec3 lamp=normalize(L+vec3(0.,0.,.25));
   c+=vec3(1.)*smoothstep(.979,.993,dot(R,lamp))*mix(.75,1.2,dread);
   c+=k*vec3(.71,.88,.99)*smoothstep(.992,.998,dot(R,normalize(vec3(-.33,-1.,.21))));
+ }
+ if((kind==0||kind==7)&&arm<.5){
+  float fold=(1.-smoothstep(.94,1.10,rest.x))*smoothstep(.801,.907,rest.x)*(1.-smoothstep(.022,.070,abs(rest.y)));
+  float seam=1.-smoothstep(.002,.037,abs(rest.y));
+  c*=1.-vec3(.69,.62,.59)*fold*k*mix(.24,.75,seam);
  }
  c=c/(1.+.22*c);
  vec3 rgb=pow(max(c,0.),vec3(1./2.2));

@@ -228,10 +228,15 @@ fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64) {
     g.uniform_1f("dread",p.grown.dread.to_f32())
     for i in 0..m.events.len() {
         let q=m.splash(sec,i)
-        if q.age<=0.0 || q.age>SPRAY_LIFE { continue }
+        let hit=m.events[i]
+        let spill=hit.release>0.0
+        let life=if spill {hit.release+0.33}else{SPRAY_LIFE}
+        if q.age<=0.0 || q.age>life { continue }
         g.uniform_4f("burst",q.at.x.to_f32(),q.at.y.to_f32(),q.at.z.to_f32(),q.age.to_f32())
+        g.uniform_4f("jet",hit.heading.x.to_f32(),hit.heading.y.to_f32(),hit.release.to_f32(),0.0)
         g.uniform_1f("power",q.power.to_f32())
-        g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
+        let count=if spill {DROPLETS/2}else{DROPLETS}
+        g.draw_arrays(web.GPU_TRIANGLES,0,count*6)
     }
     let wet=m.runoff(sec)
     if wet>0.0 {
@@ -310,6 +315,8 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     g.uniform_1f("time",time.to_f32())
     let ripple:(P3,f64)=if on_stage {r.motion.wake_at(shot.elapsed,p)}else{(P3 {},0.0f64)}
     g.uniform_4f("wake",ripple.0.x.to_f32(),ripple.0.y.to_f32(),ripple.0.z.to_f32(),ripple.1.to_f32())
+    let wash=if on_stage {r.motion.parting(shot.elapsed)}else{(P3 {},P3 {})}
+    g.uniform_4f("parting",wash.0.x.to_f32(),wash.0.y.to_f32(),wash.1.x.to_f32(),wash.1.y.to_f32())
     g.uniform_1f("present",if visible {1.0}else{0.0})
     g.indexed(2,r.first,r.last-r.first)
     if on_stage { r.motion.spray(mut g,p,l,shot.elapsed,time) }
