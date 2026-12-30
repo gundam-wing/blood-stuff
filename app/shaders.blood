@@ -8,6 +8,8 @@ uniform mat4 view;
 uniform vec2 scale;
 uniform float time;
 uniform vec4 parting;
+// XY contact, impulse scale, seconds since the surface crossing.
+uniform vec4 breach,landing;
 out vec2 wash;
 out vec3 world;
 out vec3 flow;
@@ -17,6 +19,91 @@ out float tint;
 out vec2 leafUV;
 out vec3 sunCoord;
 flat out int type;
+// XY, radius and immersion for the two legs and the two hands.
+// The previous twelve pairs of hand contacts also drive the spray.
+uniform vec4 limbs[4],marks[24];
+uniform float sweeping;
+void obstacle(vec4 limb, bool hand, float chop, float boil){
+ if(limb.w<=0.)return;
+ vec2 delta=point.xy-limb.xy;
+ if(dot(delta,delta)>1.21)return;
+ vec2 flowDir=vec2(-.3846,-.9231);
+ float along=dot(delta,flowDir);
+ float across=dot(delta,vec2(-flowDir.y,flowDir.x));
+ float r=limb.z, d=length(delta);
+ float wet=limb.w*(hand?.74:1.);
+ // A small pressure ridge piles up on the upstream side. The
+ // separated flow leaves a dark hollow and two aerated shoulders.
+ float up=1.-smoothstep(-r,r,along);
+ float edge=(d-r-.023-.028*chop)/.052;
+ float pile=exp(-edge*edge)*(.45+.70*up)*max(.4,1.+.67*boil+.56*chop);
+ float run=max(along,0.);
+ float swirl=.024*sin(20.*run-8.*time+limb.x*18.)+.046*boil;
+ float lane=abs(across-swirl*smoothstep(0.,.21,run));
+ float w=r+.03+.28*run;
+ float gate=smoothstep(-.045,.082,along)*(1.-smoothstep(.07,hand?.37:.72,along));
+ float lip=(lane-w)/(.052+.09*run);
+ float curl=gate*exp(-lip*lip)*(.86+.34*sin(26.*run-12.*time+5.*chop));
+ float shadow=gate*(1.-smoothstep(.12*w,w,lane));
+ float hollow=1.-smoothstep(.50*r,r+.048,d);
+ float trough=max(.66*hollow,shadow*(.76-.32*run+.52*chop));
+ float eddy=gate*sin(28.*run-13.*time+7.*boil)*exp(-9.*lane);
+ world.z+=wet*(.057*pile+.035*curl-.048*trough+.016*eddy);
+ wash+=wet*vec2(.60*trough,.78*pile+.50*curl+.34*max(eddy,0.));
+}
+void sweep(vec4 mark,float chop){
+ if(mark.w<=0.)return;
+ float t=mark.z;
+ vec2 delta=point.xy-mark.xy+vec2(.16,.38)*t;
+ if(dot(delta,delta)>.52)return;
+ // Leave the ripple at the emission point and carry it downstream.
+ // Older crests spread and lose energy even after the hand lifts.
+ float age=smoothstep(0.,.065,t)*(1.-smoothstep(.17,.55,t));
+ float d=length(delta)+.030*chop;
+ float edge=(d-.062-.77*t)/(.065+.14*t);
+ float wave=mark.w*age*exp(-edge*edge)*cos(2.45*edge);
+ world.z+=.018*wave;
+ wash+=vec2(.21*max(0.,-wave),.18*max(0.,wave));
+}
+// The confined splash is a short-lived sheet. Its crest breaks into
+// fingers, leaving a cavity which rebounds as the sheet falls back.
+void splash(vec4 hit,bool entry,float chop,float boil){
+ float t=hit.w;
+ if(t<=0. || t>=2.25 || hit.z<=0.)return;
+ vec2 delta=point.xy-hit.xy;
+ if(dot(delta,delta)>16.)return;
+ float force=entry?hit.z:.8*hit.z;
+ float base=entry?.24:.105;
+ // The near field stays with the body. Free waves and foam drift with
+ // the slower bulk current below the jet from the falls.
+ vec2 current=vec2(-.25,-.56);
+ vec2 local=delta-current*(.27*t);
+ float d=length(local);
+ float a=atan(local.y,local.x+.00001);
+ float tips=.58*sin(11.*a+.7)+.42*sin(17.*a-1.4);
+ float speed=(entry?2.26:1.78)*force;
+ float height=max(0.,t*(speed-4.905*t));
+ float front=base+(entry?1.23:.74)*t*force;
+ float edge=(d-front-.037*tips-.066*chop)/(.075+.15*t);
+ // Tears between fingers expose the darker water behind the sheet.
+ float rim=exp(-edge*edge)*max(.08,.75+.56*tips+.86*boil+.35*chop);
+ float pit=1.-smoothstep(.18*front,front,d);
+ float collapse=smoothstep(.12,.38,t);
+ float voidDepth=(entry?.16:.095)*force*smoothstep(0.,.09,t)*(1.-collapse);
+ float rebound=(entry?.17:.08)*force*collapse*(1.-smoothstep(.38,.65,t));
+ world.z+=height*rim-voidDepth*pit+rebound*exp(-24.*d*d);
+
+ // Gravity wave packet, k = 9 rad/m, omega = sqrt(g*k). The envelope
+ // travels at half the phase speed and spreads as the ring expands.
+ float dist=length(delta-current*t)-base+.047*boil;
+ float u=(dist-.522*t)/(.25+.20*t);
+ float wave=exp(-u*u)*cos(9.*dist-9.396*t);
+ float energy=force*smoothstep(0.,.16,t)*(1.-smoothstep(1.1,2.25,t))/sqrt(1.+4.*t);
+ world.z+=(entry?.104:.058)*energy*wave;
+ // Reuse the water shader's wet trough and aerated crest channels.
+ wash.x+=4.6*voidDepth*pit+.68*energy*max(0.,-wave);
+ wash.y+=3.1*height*rim+.80*energy*max(0.,wave)+2.8*rebound*pit;
+}
 void main(){
  world=point;
  wash=vec2(0.);
@@ -90,6 +177,12 @@ void main(){
    world.z+=.147*ridge-.116*hollow;
    world.xy+=side*(lateral*.31*hollow);
    wash=vec2(hollow,ridge);
+  }
+  splash(breach,false,chop,boil);
+  splash(landing,true,chop,boil);
+  if(landing.z>0. && landing.w>=0. && abs(point.x-landing.x)<2.0 && abs(y-landing.y)<2.0){
+   for(int i=0;i<4;i++)obstacle(limbs[i],i>=2,chop,boil);
+   if(sweeping>0.)for(int i=0;i<24;i++)sweep(marks[i],chop);
   }
  }
  if(type==6){
@@ -235,16 +328,21 @@ void main(){
   float seams=smoothstep(.16,.51,-surge-.34*boil-.25*roil);
   fill-=.19*seams*pool*(1.-impact)*core;
   // Show the wet cut against white water, with a broken foam edge.
-  float cut=wash.x*(.91+.51*lace+.18*roil);
-  float comb=wash.y*(1.+.39*roil+.42*lace);
-  fill+=.70*comb-1.06*cut;
+  float cut=min(1.2,wash.x)*(.91+.51*lace+.18*roil);
+  float comb=min(1.2,wash.y)*(1.+.39*roil+.42*lace);
+  // Thin sections of the rising sheet reflect the bank between
+  // streaks of foam instead of saturating to solid white.
+  float filmEdge=smoothstep(.08,.72,wash.y)*(1.-smoothstep(.32,.96,N.z));
+  fill+=.48*comb-1.06*cut-filmEdge*(.48+.30*pocket-.28*fizz-.34*lace);
   float foam=smoothstep(.27,.69,fill);
   float fringe=smoothstep(.13,.43,fill)*(1.-smoothstep(.43,.68,fill));
   float web=fringe*(.17*film+.16*fizz+.29*spindrift);
   foam=mix(foam,1.,clamp(web,0.,1.));
   // Ripples pick up a broken reflection of the dark banks and cool sky.
   vec3 meanN=normalize(vec3(.19*surge,-2.35*lip,1.));
-  vec3 surface=normalize(mix(N,meanN,.78)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
+  // Roll reflections over the steep displaced faces of a breaking wave.
+  float broken=smoothstep(.04,.75,wash.x+wash.y);
+  vec3 surface=normalize(mix(N,meanN,.78-.51*broken)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
   float fresnel=pow(1.-clamp(dot(surface,V),0.,1.),3.);
   vec2 ray=clamp(screen+vec2(.038*roil,.084+.054*surge)+surface.xy*.06,vec2(.002),vec2(.998));
   // Open water has nothing behind it in the bank layer. Carry the ray on up
@@ -265,7 +363,8 @@ void main(){
   froth+=.069*(surface.z-.78)+.21*boil*impact+.022*sheetFace+.047*crown*pool;
   water+=.065*lace+.05*surge+.055*fresnel+.025*grain;
   water*=1.-.44*clamp(cut,0.,1.);
-  froth+=.30*comb+.18*wash.y*fizz-.19*cut;
+  water=mix(water,vec3(.64,.77,.82)+.21*grain+.13*fizz,.64*filmEdge);
+  froth+=.10*comb+.24*min(1.,wash.y)*fizz-.19*cut-.15*filmEdge;
   rgb=mix(water,froth,foam);
   rgb+=.057*web+.075*smoothstep(.29,.55,lace)*smoothstep(.24,.66,tint);
   // The trout is drawn to its own target. Look it up through the refracting
@@ -1271,12 +1370,21 @@ precision highp float;
 layout(location=0) in vec3 seed;
 layout(location=1) in vec2 corner;
 uniform vec4 burst,jet;
+uniform vec4 marks[24],jets[24];
 uniform float power,time;
 uniform vec3 eye;
 uniform mat4 view;
 uniform vec2 scale;
 out vec2 disc;
 out float gleam;
+// Six drops share a launch direction and phase, so fast spray breaks up
+// into strands. gl_VertexID is stable when the timeline is scrubbed.
+vec3 strand(float phase){
+ float id=float(gl_VertexID/36)+phase;
+ vec3 h=fract(id*vec3(.1031,.1030,.0973));
+ h+=dot(h,h.yzx+33.33);
+ return fract((h.xxy+h.yzz)*h.zyx);
+}
 void main(){
  disc=corner;
  float k=fract(seed.x*7.13+seed.y*3.71+seed.z*5.9),a=6.2831853*seed.x;
@@ -1287,10 +1395,7 @@ void main(){
   // Six neighbouring drops peel away from each lobe of the splash.
   // Stagger both origin and launch angle. A few jets break almost
   // vertically, while the heavier fragments carry down the sheet.
-  float id=float(gl_VertexID/36)+burst.y;
-  vec3 h=fract(id*vec3(.1031,.1030,.0973));
-  h+=dot(h,h.yzx+33.33);
-  h=fract((h.xxy+h.yzz)*h.zyx);
+  vec3 h=strand(burst.y);
   float delay=jet.z*(.92*h.x+.08*seed.y),t=max(0.,burst.w-delay);
   vec2 side=vec2(-jet.y,jet.x)*(h.y<.5?-1.:1.);
   float radial=fract(h.y*2.);
@@ -1305,6 +1410,37 @@ void main(){
   r=(.0015+.0073*seed.y*seed.y)*(.68+.42*muscle)*(1.-.43*h.z);
   r*=smoothstep(0.,.017,t)*(1.-smoothstep(.115,.33,t));
   gleam=.62+.38*k;
+ }else if(power>0. && jet.w!=0.){
+  // The breach pulls a sheath up with the fish. Reentry throws a
+  // wider fan from the stance, then a second jet as the cavity closes.
+  bool entry=jet.w<0.;
+  float strength=entry?power:.8*power;
+  vec3 h=strand(burst.y);
+  a=6.2831853*h.x+.084*(seed.x-.5);
+  vec2 way=vec2(cos(a),sin(a));
+  float tips=.58*sin(11.*a+.7)+.42*sin(17.*a-1.4);
+  float delay=.082*h.y+.018*seed.y;
+  float rim=(entry?.24:.105)+.037*tips+.044*(k-.5);
+  float spread=(entry?1.49:.87)*strength;
+  float lift=.53+.43*h.z+.14*tips+.14*(seed.z-.5);
+  float up=min(4.5,(entry?4.34:4.28)*strength*lift);
+  float speed=spread*(.77+.84*(1.-h.z)+.36*(seed.y-.5));
+  if(h.y<.21){
+   // Delayed, steeper jet. Limit flight time to drain within SPRAY_LIFE.
+   delay=.235+.48*h.y+.022*seed.y;
+   rim*=.57;
+   spread=0.;
+   speed*=.47;
+   up=min(3.10,(entry?3.10:2.28)*strength*lift);
+  }
+  float t=max(0.,burst.w-delay);
+  vec2 drift=way*speed+vec2(-.068,-.15);
+  vec2 origin=burst.xy+way*(rim+spread*delay);
+  p=vec3(origin+drift*t,burst.z+.022+t*(up-4.905*t));
+  v=vec3(drift,up-9.81*t);
+  r=(.0013+.0072*k*k*k)*(entry?1.10:.91)*sqrt(strength);
+  r*=smoothstep(0.,.024,t)*smoothstep(-.075,0.,p.z-burst.z);
+  gleam=.48+.52*k;
  }else if(power>0.){
   float t=max(0.,burst.w-.10*seed.y);
   vec2 way=vec2(cos(a),sin(a));
@@ -1315,6 +1451,28 @@ void main(){
   // Late drops shrink into the pool instead of crossing the silhouette.
   r*=1.-smoothstep(.50,.96,t);
   if(p.z<burst.z-.02)r=0.;
+ }else if(power< -1.5){
+  // 24 emission samples, 100 drops each. Launch from the original
+  // water contact so an airborne drop never follows the moving hand.
+  int slot=gl_VertexID/600;
+  vec4 mark=marks[slot], kick=jets[slot];
+  float age=mark.z-.05*seed.y;
+  if(age<=0. || age>=.50 || mark.w<=0.){
+   gl_Position=vec4(2.,2.,2.,1.);
+   return;
+  }
+  vec3 h=strand(mark.y);
+  float angle=6.2831853*h.x+.28*(seed.x-.5);
+  vec2 way=vec2(cos(angle),sin(angle));
+  float up=kick.z*(.42+.46*h.z+.12*seed.z);
+  vec2 drift=kick.xy+way*(.34+1.2*mark.w)*(.32+.72*h.y)+vec2(-.094,-.22);
+  float surface=.017*(mark.y-7.);
+  vec2 origin=mark.xy+way*kick.w*(.55+.76*seed.z);
+  p=vec3(origin+drift*age,surface+.046+age*(up-4.905*age));
+  v=vec3(drift,up-9.81*age);
+  r=(.0016+.0064*k*k)*sqrt(mark.w)*smoothstep(0.,.018,age);
+  r*=smoothstep(-.02,.048,p.z-surface)*(1.-smoothstep(.43,.50,age));
+  gleam=.65+.35*k;
  }else{
   // Brief runoff on each exit from the pool.
   float rate=.81+.38*k,t=fract(time*rate+seed.y*7.)/rate;
@@ -1334,7 +1492,7 @@ fn spray_frag() -> str { r###"#version 300 es
 precision highp float;
 in vec2 disc;
 in float gleam;
-uniform float dread;
+uniform float dread,power;
 out vec4 frag;
 void main(){
  float r=dot(disc,disc);
@@ -1342,7 +1500,9 @@ void main(){
  // Each drop shows the scene upside down: dark above, sky pooled below.
  float lens=.30+.42*(1.-smoothstep(-.9,.5,disc.y))+.75*(1.-smoothstep(.05,.34,length(disc-vec2(-.28,.36))));
  vec3 c=mix(vec3(.27,.30,.31),vec3(.95,.98,1.),clamp(lens+.22*gleam-.25*r*r,0.,1.));
- frag=vec4(c*mix(1.,.72,dread),1.);
+ // Nearby hand spray catches the overhead light against the dark pool.
+ float lit=power< -1.5?.98:.72;
+ frag=vec4(c*mix(1.,lit,dread),1.);
 }
 "### }
 fn shadow_vert() -> str { r###"#version 300 es
@@ -1355,6 +1515,8 @@ uniform mat4 view;
 uniform vec2 scale;
 uniform float time;
 uniform vec4 parting;
+// XY contact, impulse scale, seconds since the surface crossing.
+uniform vec4 breach,landing;
 out vec2 wash;
 out vec3 world;
 out vec3 flow;
@@ -1364,6 +1526,91 @@ out float tint;
 out vec2 leafUV;
 out vec3 sunCoord;
 flat out int type;
+// XY, radius and immersion for the two legs and the two hands.
+// The previous twelve pairs of hand contacts also drive the spray.
+uniform vec4 limbs[4],marks[24];
+uniform float sweeping;
+void obstacle(vec4 limb, bool hand, float chop, float boil){
+ if(limb.w<=0.)return;
+ vec2 delta=point.xy-limb.xy;
+ if(dot(delta,delta)>1.21)return;
+ vec2 flowDir=vec2(-.3846,-.9231);
+ float along=dot(delta,flowDir);
+ float across=dot(delta,vec2(-flowDir.y,flowDir.x));
+ float r=limb.z, d=length(delta);
+ float wet=limb.w*(hand?.74:1.);
+ // A small pressure ridge piles up on the upstream side. The
+ // separated flow leaves a dark hollow and two aerated shoulders.
+ float up=1.-smoothstep(-r,r,along);
+ float edge=(d-r-.023-.028*chop)/.052;
+ float pile=exp(-edge*edge)*(.45+.70*up)*max(.4,1.+.67*boil+.56*chop);
+ float run=max(along,0.);
+ float swirl=.024*sin(20.*run-8.*time+limb.x*18.)+.046*boil;
+ float lane=abs(across-swirl*smoothstep(0.,.21,run));
+ float w=r+.03+.28*run;
+ float gate=smoothstep(-.045,.082,along)*(1.-smoothstep(.07,hand?.37:.72,along));
+ float lip=(lane-w)/(.052+.09*run);
+ float curl=gate*exp(-lip*lip)*(.86+.34*sin(26.*run-12.*time+5.*chop));
+ float shadow=gate*(1.-smoothstep(.12*w,w,lane));
+ float hollow=1.-smoothstep(.50*r,r+.048,d);
+ float trough=max(.66*hollow,shadow*(.76-.32*run+.52*chop));
+ float eddy=gate*sin(28.*run-13.*time+7.*boil)*exp(-9.*lane);
+ world.z+=wet*(.057*pile+.035*curl-.048*trough+.016*eddy);
+ wash+=wet*vec2(.60*trough,.78*pile+.50*curl+.34*max(eddy,0.));
+}
+void sweep(vec4 mark,float chop){
+ if(mark.w<=0.)return;
+ float t=mark.z;
+ vec2 delta=point.xy-mark.xy+vec2(.16,.38)*t;
+ if(dot(delta,delta)>.52)return;
+ // Leave the ripple at the emission point and carry it downstream.
+ // Older crests spread and lose energy even after the hand lifts.
+ float age=smoothstep(0.,.065,t)*(1.-smoothstep(.17,.55,t));
+ float d=length(delta)+.030*chop;
+ float edge=(d-.062-.77*t)/(.065+.14*t);
+ float wave=mark.w*age*exp(-edge*edge)*cos(2.45*edge);
+ world.z+=.018*wave;
+ wash+=vec2(.21*max(0.,-wave),.18*max(0.,wave));
+}
+// The confined splash is a short-lived sheet. Its crest breaks into
+// fingers, leaving a cavity which rebounds as the sheet falls back.
+void splash(vec4 hit,bool entry,float chop,float boil){
+ float t=hit.w;
+ if(t<=0. || t>=2.25 || hit.z<=0.)return;
+ vec2 delta=point.xy-hit.xy;
+ if(dot(delta,delta)>16.)return;
+ float force=entry?hit.z:.8*hit.z;
+ float base=entry?.24:.105;
+ // The near field stays with the body. Free waves and foam drift with
+ // the slower bulk current below the jet from the falls.
+ vec2 current=vec2(-.25,-.56);
+ vec2 local=delta-current*(.27*t);
+ float d=length(local);
+ float a=atan(local.y,local.x+.00001);
+ float tips=.58*sin(11.*a+.7)+.42*sin(17.*a-1.4);
+ float speed=(entry?2.26:1.78)*force;
+ float height=max(0.,t*(speed-4.905*t));
+ float front=base+(entry?1.23:.74)*t*force;
+ float edge=(d-front-.037*tips-.066*chop)/(.075+.15*t);
+ // Tears between fingers expose the darker water behind the sheet.
+ float rim=exp(-edge*edge)*max(.08,.75+.56*tips+.86*boil+.35*chop);
+ float pit=1.-smoothstep(.18*front,front,d);
+ float collapse=smoothstep(.12,.38,t);
+ float voidDepth=(entry?.16:.095)*force*smoothstep(0.,.09,t)*(1.-collapse);
+ float rebound=(entry?.17:.08)*force*collapse*(1.-smoothstep(.38,.65,t));
+ world.z+=height*rim-voidDepth*pit+rebound*exp(-24.*d*d);
+
+ // Gravity wave packet, k = 9 rad/m, omega = sqrt(g*k). The envelope
+ // travels at half the phase speed and spreads as the ring expands.
+ float dist=length(delta-current*t)-base+.047*boil;
+ float u=(dist-.522*t)/(.25+.20*t);
+ float wave=exp(-u*u)*cos(9.*dist-9.396*t);
+ float energy=force*smoothstep(0.,.16,t)*(1.-smoothstep(1.1,2.25,t))/sqrt(1.+4.*t);
+ world.z+=(entry?.104:.058)*energy*wave;
+ // Reuse the water shader's wet trough and aerated crest channels.
+ wash.x+=4.6*voidDepth*pit+.68*energy*max(0.,-wave);
+ wash.y+=3.1*height*rim+.80*energy*max(0.,wave)+2.8*rebound*pit;
+}
 void main(){
  world=point;
  wash=vec2(0.);
@@ -1437,6 +1684,12 @@ void main(){
    world.z+=.147*ridge-.116*hollow;
    world.xy+=side*(lateral*.31*hollow);
    wash=vec2(hollow,ridge);
+  }
+  splash(breach,false,chop,boil);
+  splash(landing,true,chop,boil);
+  if(landing.z>0. && landing.w>=0. && abs(point.x-landing.x)<2.0 && abs(y-landing.y)<2.0){
+   for(int i=0;i<4;i++)obstacle(limbs[i],i>=2,chop,boil);
+   if(sweeping>0.)for(int i=0;i<24;i++)sweep(marks[i],chop);
   }
  }
  if(type==6){

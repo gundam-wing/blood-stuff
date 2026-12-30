@@ -132,7 +132,7 @@ test "the trout runs both falls before it leaves the plunge pool" {
     assert m.perform(m.apex,P3 {}).place[0].z>1.0
 }
 
-test "the posed trout follows gravity in playback seconds until reentry or the final apex" {
+test "the posed center follows gravity through ascent and descent to water contact" {
     let m=simulate()
     assert m.apex>7.45 && m.apex<7.8
     assert m.sample(m.apex).vel.z.abs()<0.00001
@@ -151,7 +151,20 @@ test "the posed trout follows gravity in playback seconds until reentry or the f
             assert m.wake_at(sec,pose).1==0.0
         }
     }
-    assert m.perform(m.apex,P3 {}).body_center().z>1.0
+    let start=7.27
+    let initial=m.sample(start)
+    let hit=m.events[3]
+    let peak=m.perform(m.apex,P3 {}).body_center()
+    assert peak.z>2.0 && peak.z<2.3
+    let travel=m.sample(hit.sec).pos.sub(initial.pos)
+    assert hit.sec-m.apex>0.45 && travel.x>0.2 && travel.y< -0.12
+    // The mass transfer to hands and feet must not generate thrust.
+    for i in 0..98 {
+        let dt=(hit.sec-start)*i.to_f64()/97.0
+        let at=initial.pos.add(initial.vel.mul(dt)).sub(p3(0.0,0.0,4.905*dt*dt))
+        let p=m.perform(start+dt,P3 {})
+        assert p.body_center().sub(at).norm()<0.00001
+    }
 }
 
 test "spray begins at the moving snout on the water surface and ages in seconds" {
@@ -282,7 +295,7 @@ test "run accelerates without a jump in the camera or the clock" {
     assert (story_clock(20.0)-32.26).abs()<0.001
 }
 
-test "shoulders unfold on the way up and hips descend as the legs grow" {
+test "the shoulders open on ascent and the feet extend before reentry" {
     let m=simulate()
     let start=growth(story_clock(m.events[2].sec))
     let rising=growth(story_clock(7.25))
@@ -292,14 +305,53 @@ test "shoulders unfold on the way up and hips descend as the legs grow" {
     assert ripen(rising.body)>0.02 && ripen(rising.arms)>0.02
     assert ripen(peak.body)>0.20 && ripen(peak.arms)>0.25
     assert lower.body>peak.body && lower.arms>peak.arms && lower.legs>peak.legs
-    // The hips keep descending from the apex through water contact.
-    let z=m.perform(m.apex,P3 {}).place[5].z
-    for i in 1..25 {
-        let next=m.perform(m.apex+0.1*i.to_f64(),P3 {}).place[5].z
+    let hit=m.events[3]
+    assert ripen(peak.arms)>0.65 && ripen(peak.legs)>0.40
+    assert ripen(lower.head)>0.35
+    let ready=growth(story_clock(hit.sec-0.05))
+    assert ripen(ready.body)==1.0 && ripen(ready.arms)==1.0 && ripen(ready.legs)==1.0
+    assert (story_clock(10.21)-story_clock(9.21)-1.0).abs()<0.00001
+}
+
+test "the hips carry momentum into the water and recoil over planted feet" {
+    let m=simulate()
+    let hit=m.events[3]
+    let plant=hit.sec+m.impact.plant(hit.at.z)
+    let dt=0.0001
+    assert plant>hit.sec+0.05 && plant<hit.sec+0.10
+    for sec in [hit.sec,plant] {
+        let hips=m.perform(sec,P3 {}).place[6]
+        let before=hips.sub(m.perform(sec-dt,P3 {}).place[6]).mul(1.0/dt)
+        let after=m.perform(sec+dt,P3 {}).place[6].sub(hips).mul(1.0/dt)
+        assert before.z< -3.5 && before.sub(after).norm()<0.02
+    }
+    let low=m.perform(plant+0.25,P3 {}).place[6].z
+    let recovery=m.perform(plant+0.80,P3 {}).place[6].z
+    assert low>0.08 && low<0.17 && recovery>low+0.05
+    let z=m.perform(m.apex,P3 {}).place[6].z
+    for i in 1..16 {
+        let sec=mix(m.apex,plant+0.20,i.to_f64()/15.0)
+        let next=m.perform(sec,P3 {}).place[6].z
         assert next<z
         z=next
     }
-    assert (story_clock(10.21)-story_clock(9.21)-1.0).abs()<0.00001
+}
+
+test "the landscape camera keeps the flying rig between the frame edges" {
+    let m=simulate()
+    for i in 0..150 {
+        let sec=7.0+i.to_f64()*0.01
+        let lens=lensing(Shot {view:m.chase(sec),story:story_clock(sec)},1600.0,900.0)
+        let pose=m.perform(sec,lens.eye)
+        for b in 0..BONES+1 {
+            let at=if b==BONES {m.nose(sec)}else{pose.place[b]}
+            if at.z<0.0 {continue}
+            let q=at.sub(lens.eye)
+            let depth=lens.view[8].to_f64()*q.x+lens.view[9].to_f64()*q.y+lens.view[10].to_f64()*q.z
+            let up=lens.view[4].to_f64()*q.x+lens.view[5].to_f64()*q.y+lens.view[6].to_f64()*q.z
+            assert depth>0.1 && up.abs()*lens.sy.to_f64()/depth<0.90
+        }
+    }
 }
 
 // Evaluate the uploaded bone translations as the vertex shader does.
@@ -427,8 +479,12 @@ test "the first jump clears the pool quickly and the breach burst drains as the 
     assert m.splash(4.4,5).age>0.0
     let spray=m.splash(BREACH_SECONDS,2)
     assert spray.age.abs()<0.06
+    // Check both launch envelopes against the shader's emission height
+    // and fade. Even the latest droplets must drain before draw cutoff.
     let flight=SPRAY_LIFE-0.10
-    assert 3.6*spray.power*flight-4.905*flight*flight < -0.02
+    let jet=SPRAY_LIFE-0.358
+    assert 0.022+4.5*flight-4.905*flight*flight < -0.075
+    assert 0.022+3.10*jet-4.905*jet*jet < -0.075
     assert m.splash(7.59,2).age>0.48 && m.runoff(7.30)>0.0
     let landing=m.events[3]
     assert landing.sec>8.1 && landing.sec<9.21
@@ -708,9 +764,11 @@ test "both thighs share their first ring with the belly" {
 
 test "planted feet remain locked to the bed while rising and breathing" {
     let motion=simulate()
-    let first=motion.perform(13.0,P3 {})
-    for i in 0..341 {
-        let p=motion.perform(13.0+0.05*i.to_f64(),P3 {})
+    let hit=motion.events[3]
+    let start=hit.sec+motion.impact.plant(hit.at.z)+0.01
+    let first=motion.perform(start,P3 {})
+    for i in 0..441 {
+        let p=motion.perform(start+0.05*i.to_f64(),P3 {})
         let across=p3(-1.0,-0.1,0.0).unit()
         let ankles=p.place[LEG_L+2].sub(p.place[LEG_R+2])
         let knees=p.place[LEG_L+1].sub(p.place[LEG_R+1])
@@ -737,5 +795,57 @@ test "inner thigh tapers into the shared hip without moving the knee" {
         assert adductor(side,0.0,0.066).norm()<0.001
         assert adductor(side,pi,0.160).norm()<0.012
         assert adductor(side,pi,0.360).norm()<0.00001
+    }
+}
+
+test "legs displace the stream separately and the two hands enter at different times" {
+    let m=simulate()
+    let history=HandHistory {}
+    let flight=history.contacts(m,m.perform(8.1,P3 {}),8.1)
+    assert !flight.spray && flight.limbs[3]==0.0 && flight.limbs[7]==0.0
+    let caught=history.contacts(m,m.perform(8.55,P3 {}),8.55)
+    assert caught.spray && caught.limbs[11]>0.0 && caught.limbs[15]>0.0
+    let left=history.contacts(m,m.perform(10.30,P3 {}),10.30)
+    assert left.spray && left.limbs[11]>0.0 && left.limbs[15]==0.0
+    let deep=history.contacts(m,m.perform(12.0,P3 {}),12.0)
+    assert deep.limbs[11]>0.8 && deep.limbs[15]>0.8
+    let dry=history.contacts(m,m.perform(16.0,P3 {}),16.0)
+    assert !dry.spray && dry.limbs[11]==0.0 && dry.limbs[15]==0.0
+    for sec in [8.65f64,11.0,14.5,17.0,22.0,29.0] {
+        let p=m.perform(sec,P3 {})
+        let d=history.contacts(m,p,sec)
+        assert d.limbs[3]==1.0 && d.limbs[7]==1.0
+        assert (d.limbs[0]-d.limbs[4]).abs()>0.20
+        for i in 0..2 {
+            let k=if i==0 {LEG_L}else{LEG_R}
+            let mid=p.place[k+1]
+            let a=if mid.z>waterline(mid) {mid}else{p.place[k]}
+            let b=if mid.z>waterline(mid) {p.place[k+2]}else{mid}
+            let at=a.lerp(b,(a.z-waterline(a))/(a.z-b.z+waterline(b)-waterline(a)))
+            assert (d.limbs[4*i].to_f64()-at.x).abs()<0.04
+            assert (d.limbs[4*i+1].to_f64()-at.y).abs()<0.04
+        }
+    }
+}
+
+test "hand spray retains its launch points across ticks and arbitrary seeks" {
+    let m=simulate()
+    let history=HandHistory {}
+    let a=history.contacts(m,m.perform(11.93,P3 {}),11.93)
+    let b=history.contacts(m,m.perform(11.98,P3 {}),11.98)
+    let count:u64=0
+    for i in 0..24 {
+        let k=i*4
+        if a.marks[k+3]<=0.0 || a.marks[k+2]>=0.55 {continue}
+        count+=1
+        assert a.marks[k]==b.marks[k] && a.marks[k+1]==b.marks[k+1]
+        assert (b.marks[k+2]-a.marks[k+2]-0.05).abs()<0.00001
+        assert a.jets[k+2]>0.0 && a.jets[k+2]<=2.37
+    }
+    assert count>16
+    let _=history.contacts(m,m.perform(21.0,P3 {}),21.0)
+    let back=history.contacts(m,m.perform(11.93,m.chase(11.93).eye()),11.93)
+    for k in 0..96 {
+        assert back.marks[k]==a.marks[k] && back.jets[k]==a.jets[k]
     }
 }

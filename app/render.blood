@@ -6,6 +6,7 @@ namespace winter
 // own, for refraction, and 10 is the shadow it casts on itself.
 struct Renderer {
     motion:Motion
+    history:HandHistory=HandHistory {}
     stage:u32=0
     offset:u64=0
     vertices:std.bytes.Bytes
@@ -134,7 +135,7 @@ fn lensing(shot:Shot,w:f64,h:f64)->Lensing {
     // Leave room for the hands at full span on narrow screens.
     // Widen the lens without moving the camera back into the trees.
     let pose_time=shot.story+LEAD
-    let spread=ramp(pose_time,22.2,24.8)*(1.0-ramp(pose_time,31.8,35.7))
+    let spread=ramp(pose_time,21.9,23.8)*(1.0-ramp(pose_time,31.8,35.7))
     // Keep a consistent horizontal field of view across portrait ratios.
     let room=(w/h*(1.18-0.12*ramp(pose_time,25.0,26.6)+0.20*ramp(pose_time,27.4,30.8))).min(1.0)
     let framing=mix(1.0,room,spread)
@@ -220,7 +221,7 @@ fn Renderer.cast(r:Renderer,mut g:web.GpuBuf,p:Pose,l:Lensing,time:f64) {
     l.send(mut g)
     g.indexed(4,0,r.body)
 }
-fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64) {
+fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64,water:Disturbance) {
     g.use_program(7)
     attribs_from(mut g,5)
     l.send(mut g)
@@ -233,10 +234,17 @@ fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64) {
         let life=if spill {hit.release+0.33}else{SPRAY_LIFE}
         if q.age<=0.0 || q.age>life { continue }
         g.uniform_4f("burst",q.at.x.to_f32(),q.at.y.to_f32(),q.at.z.to_f32(),q.age.to_f32())
-        g.uniform_4f("jet",hit.heading.x.to_f32(),hit.heading.y.to_f32(),hit.release.to_f32(),0.0)
+        let mode=if i==2 {1.0f32}else if i==3 {-1.0}else{0.0}
+        g.uniform_4f("jet",hit.heading.x.to_f32(),hit.heading.y.to_f32(),hit.release.to_f32(),mode)
         g.uniform_1f("power",q.power.to_f32())
         let count=if spill {DROPLETS/2}else{DROPLETS}
         g.draw_arrays(web.GPU_TRIANGLES,0,count*6)
+    }
+    if water.spray {
+        g.uniform_4fv("marks",water.marks)
+        g.uniform_4fv("jets",water.jets)
+        g.uniform_1f("power",-2.0)
+        g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
     }
     let wet=m.runoff(sec)
     if wet>0.0 {
@@ -315,11 +323,23 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     g.uniform_1f("time",time.to_f32())
     let ripple:(P3,f64)=if on_stage {r.motion.wake_at(shot.elapsed,p)}else{(P3 {},0.0f64)}
     g.uniform_4f("wake",ripple.0.x.to_f32(),ripple.0.y.to_f32(),ripple.0.z.to_f32(),ripple.1.to_f32())
+    for i in [2u64,3] {
+        let hit=r.motion.splash(shot.elapsed,i)
+        let name=if i==2 {"breach"}else{"landing"}
+        g.uniform_4f(name,hit.at.x.to_f32(),hit.at.y.to_f32(),if on_stage {hit.power.to_f32()}else{0.0},hit.age.to_f32())
+    }
+    let water=if on_stage && shot.elapsed>=r.motion.events[3].sec {
+        let d=r.history.contacts(r.motion,p,shot.elapsed)
+        g.uniform_4fv("limbs",d.limbs)
+        g.uniform_1f("sweeping",if d.spray {1.0}else{0.0})
+        if d.spray {g.uniform_4fv("marks",d.marks)}
+        d
+    }else{Disturbance {}}
     let wash=if on_stage {r.motion.parting(shot.elapsed)}else{(P3 {},P3 {})}
     g.uniform_4f("parting",wash.0.x.to_f32(),wash.0.y.to_f32(),wash.1.x.to_f32(),wash.1.y.to_f32())
     g.uniform_1f("present",if visible {1.0}else{0.0})
     g.indexed(2,r.first,r.last-r.first)
-    if on_stage { r.motion.spray(mut g,p,l,shot.elapsed,time) }
+    if on_stage { r.motion.spray(mut g,p,l,shot.elapsed,time,water) }
     g.bind_fbo(0)
     g.depth_test(false,false)
     g.use_program(3)
@@ -328,7 +348,9 @@ fn Renderer.frame(mut r:Renderer,mut g:web.GpuBuf,shot:Shot,ev:web.FrameEvent,di
     let dread=if shot.close {0.0}else{shot.gloom}
     g.uniform_1f("dread",dread.to_f32())
     if dread>0.0 {
-        let lamp=p3(POOL_X,POOL_Y,0.45)
+        // Let the pool light catch the airborne silhouette.
+        let lift=if on_stage {ramp(shot.elapsed,6.94,7.40)*(1.0-ramp(shot.elapsed,8.02,r.motion.events[3].sec+0.14))}else{0.0}
+        let lamp=p3(POOL_X,POOL_Y,0.45).lerp(p.focus,lift)
         l.send(mut g)
         g.uniform_1f("time",time.to_f32())
         g.uniform_3f("focus",lamp.x.to_f32(),lamp.y.to_f32(),lamp.z.to_f32())

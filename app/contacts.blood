@@ -1,0 +1,127 @@
+namespace winter
+
+// Intersect an articulated limb with the mean pool surface. The middle
+// joint blends the two segments over its thickness as it goes under.
+fn water_cut(top:P3,mid:P3,end:P3,radius:f64)->P3 {
+    let a=top.z-waterline(top)
+    let b=mid.z-waterline(mid)
+    let d=end.z-waterline(end)
+    let upper=top.lerp(mid,clamp(a/(a-b).max(0.001)))
+    let lower=mid.lerp(end,clamp(b/(b-d).max(0.001)))
+    upper.lerp(lower,ramp(b,-radius,radius))
+}
+
+@derive(Copy)
+struct HandContact {
+    at:P3=P3 {}
+    palm:P3=P3 {}
+    wet:f64=0.0
+}
+
+// Water slides from the fingertips up to the forearm. Measure driving
+// velocity at a fixed point on the hand, so that a tilted finger moving
+// through the plane cannot launch a jet at the speed of the intersection.
+fn Pose.hand_contact(p:Pose,base:u64)->HandContact {
+    let wrist=p.place[base+2]
+    let l=arm_rest(if base==ARM_L {1.0f64}else{-1.0})
+    let palm=wrist.lerp(p.place[base+7],0.70)
+    let at=P3 {}
+    let weight=0.0
+    let wet=0.0f64
+    for j in 0..5 {
+        let bone=base+4+2*j
+        let finger=digit_dir(l,true,j).mul(digit_len(true,j))
+        let tip=p.place[bone].add(p.turn[bone].turn(finger.mul(0.55).sub(p3(0.0,0.0,0.020))).mul(p.size))
+        let knuckle=p.place[bone]
+        let depth=(waterline(tip)-tip.z).max(waterline(knuckle)-knuckle.z)
+        let w=ramp(depth,-0.020,0.045)
+        wet=wet.max(w)
+        at=at.add(water_cut(wrist,knuckle,tip,0.018).mul(w))
+        weight+=w
+    }
+    let fingers=if weight>0.0 {at.mul(1.0/weight)}else{palm}
+    let forearm=water_cut(p.place[base],p.place[base+1],wrist,0.035)
+    let deep=ramp(waterline(wrist)-wrist.z,-0.035,0.025)
+    HandContact {at:fingers.lerp(forearm,deep),palm,wet:deep.max(0.56*wet+0.088*weight)}
+}
+
+// A short cache indexed by absolute time. A seek can reconstruct the
+// entire wake, while normal playback only computes one new pose per tick.
+const CONTACT_HZ:f64=20.0
+const TRAIL:u64=12
+struct HandHistory {
+    ticks:[u64;13]=[0u64;13]
+    hands:[HandContact;26]=[HandContact {};26]
+}
+struct Disturbance {
+    // Two legs and two hands: XY, radius and immersion.
+    limbs:[f32;16]=[0.0f32;16]
+    // One time slice per pair of hands: XY, age and strength.
+    marks:[f32;96]=[0.0f32;96]
+    // Horizontal velocity, lift and spray width at emission.
+    jets:[f32;96]=[0.0f32;96]
+    spray:bool=false
+}
+fn Disturbance.touch(mut d:Disturbance,i:u64,at:P3,radius:f64,wet:f64) {
+    d.limbs[4*i]=at.x.to_f32()
+    d.limbs[4*i+1]=at.y.to_f32()
+    d.limbs[4*i+2]=radius.to_f32()
+    d.limbs[4*i+3]=wet.to_f32()
+}
+fn Disturbance.stroke(mut d:Disturbance,i:u64,age:f64,a:HandContact,b:HandContact) {
+    let wet=(a.wet+b.wet)*0.5
+    if wet<=0.0 {return}
+    let v=b.palm.sub(a.palm).mul(CONTACT_HZ)
+    let horizontal=p3(v.x,v.y,0.0)
+    let speed=horizontal.norm()
+    let crossing=(a.wet-b.wet).abs()
+    let force=clamp(wet*(0.11+0.64*speed+0.45*v.z.abs())+0.88*crossing)
+    let at=a.at.lerp(b.at,b.wet/(a.wet+b.wet))
+    let drift=cap(horizontal,1.65).mul(0.70)
+    let k=4*i
+    d.marks[k]=at.x.to_f32()
+    d.marks[k+1]=at.y.to_f32()
+    d.marks[k+2]=age.to_f32()
+    d.marks[k+3]=force.to_f32()
+    d.jets[k]=drift.x.to_f32()
+    d.jets[k+1]=drift.y.to_f32()
+    d.jets[k+2]=(0.55+1.82*force.sqrt()).to_f32()
+    d.jets[k+3]=(0.035+0.045*wet).to_f32()
+    d.spray=true
+}
+fn HandHistory.contacts(mut h:HandHistory,m:Motion,p:Pose,sec:f64)->Disturbance {
+    let d=Disturbance {}
+    let landing=m.events[3].sec
+    if sec<landing {return d}
+    for i in 0..2 {
+        let leg=if i==0 {LEG_L}else{LEG_R}
+        let knee=p.place[leg+1]
+        let ankle=p.place[leg+2]
+        let at=water_cut(p.place[leg],knee,ankle,0.064)
+        let radius=mix(0.061,0.096,ramp(waterline(knee)-knee.z,-0.08,0.15))
+        d.touch(i,at,radius,ramp(sec-landing,0.0,0.09)*ramp(waterline(ankle)-ankle.z,-0.03,0.07))
+        let hand=p.hand_contact(if i==0 {ARM_L}else{ARM_R})
+        d.touch(i+2,hand.at,0.043+0.040*hand.wet,hand.wet)
+    }
+    let now=(sec*CONTACT_HZ).floor().to_u64()
+    for j in 0..=TRAIL {
+        let tick=now-j
+        let t=tick.to_f64()/CONTACT_HZ
+        if t<landing {break}
+        let slot=tick%(TRAIL+1)
+        if h.ticks[slot]!=tick {
+            let q=m.perform(t,P3 {})
+            h.ticks[slot]=tick
+            h.hands[2*slot]=q.hand_contact(ARM_L)
+            h.hands[2*slot+1]=q.hand_contact(ARM_R)
+        }
+        if j==0 {continue}
+        let next=(slot+1)%(TRAIL+1)
+        for i in 0..2 {
+            // Keep each launch in the same GPU slot until its last
+            // droplet lands. Changing vertex IDs would reroll the spray.
+            d.stroke(2*(tick%TRAIL)+i,sec-(tick+1).to_f64()/CONTACT_HZ,h.hands[2*slot+i],h.hands[2*next+i])
+        }
+    }
+    d
+}
