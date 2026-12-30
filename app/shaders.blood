@@ -7,6 +7,8 @@ uniform vec3 eye;
 uniform mat4 view;
 uniform vec2 scale;
 uniform float time;
+uniform vec4 parting;
+out vec2 wash;
 out vec3 world;
 out vec3 flow;
 out vec3 barkNormal;
@@ -17,6 +19,7 @@ out vec3 sunCoord;
 flat out int type;
 void main(){
  world=point;
+ wash=vec2(0.);
  type=int(attr.x);
  tint=attr.y;
  leafUV=vec2(0.);
@@ -68,6 +71,26 @@ void main(){
   leafUV=vec2(impact,boil);
   world.z+=crest+(.042+.076*attr.y+.018*surge)*(swell+.20*chop);
   world.y+=surge*.077*chop;
+  // Depress the sheet under the fish and roll displaced water up
+  // along its flanks. Let the current close behind the fish.
+  float force=length(parting.zw);
+  vec2 delta=point.xy-parting.xy;
+  if(force>.001 && dot(delta,delta)<.81){
+   vec2 forward=parting.zw/force;
+   vec2 side=vec2(-forward.y,forward.x);
+   float along=dot(delta,forward);
+   float lateral=dot(delta,side)+.048*chop+.045*boil;
+   float behind=max(-along,0.);
+   float halfWidth=.115+.44*behind+.068*swell;
+   float breadth=.052+.16*behind;
+   float edge=(abs(lateral)-halfWidth)/breadth;
+   float reach=force*(1.-smoothstep(.03,.31,along))*(1.-smoothstep(.08,.62,behind));
+   float ridge=exp(-edge*edge)*reach*(1.+.65*boil);
+   float hollow=exp(-lateral*lateral/(.014+.03*behind))*reach;
+   world.z+=.147*ridge-.116*hollow;
+   world.xy+=side*(lateral*.31*hollow);
+   wash=vec2(hollow,ridge);
+  }
  }
  if(type==6){
   // Continuous bursts at each waterfall. A shared clock fans several
@@ -123,6 +146,7 @@ uniform sampler2D field,leaves;
 uniform sampler2DShadow shade;
 uniform sampler2D fishTex,fishDepth;
 uniform vec4 wake;
+in vec2 wash;
 uniform float present;
 uniform vec3 eye;
 uniform float time;
@@ -210,6 +234,10 @@ void main(){
   // Dark seams open behind the rolling crest as clear water wells up.
   float seams=smoothstep(.16,.51,-surge-.34*boil-.25*roil);
   fill-=.19*seams*pool*(1.-impact)*core;
+  // Show the wet cut against white water, with a broken foam edge.
+  float cut=wash.x*(.91+.51*lace+.18*roil);
+  float comb=wash.y*(1.+.39*roil+.42*lace);
+  fill+=.70*comb-1.06*cut;
   float foam=smoothstep(.27,.69,fill);
   float fringe=smoothstep(.13,.43,fill)*(1.-smoothstep(.43,.68,fill));
   float web=fringe*(.17*film+.16*fizz+.29*spindrift);
@@ -236,6 +264,8 @@ void main(){
   froth+=mix(walls,.095*streaks,sheetFace)+.117*frothGrain+.065*grain+.047*lace;
   froth+=.069*(surface.z-.78)+.21*boil*impact+.022*sheetFace+.047*crown*pool;
   water+=.065*lace+.05*surge+.055*fresnel+.025*grain;
+  water*=1.-.44*clamp(cut,0.,1.);
+  froth+=.30*comb+.18*wash.y*fizz-.19*cut;
   rgb=mix(water,froth,foam);
   rgb+=.057*web+.075*smoothstep(.29,.55,lace)*smoothstep(.24,.66,tint);
   // The trout is drawn to its own target. Look it up through the refracting
@@ -573,6 +603,37 @@ void main(){
   normal=normalize(mix(normal,turn(q,n),weight));
   axis=mix(axis,turn(q,vec3(1.,0.,0.)),weight);
  }
+ // Smooth contact on the plane between the two moving hip joints.
+ // Saturate only the innermost surface so the adductors compress when
+ // the knees fold in, and release again when the thighs spread.
+ if(((!shoulder && socket>0.) || (shaft && aux<.33)) && limb>.86){
+  vec3 l=turn(bones[83],vec3(.872,.060,-.004))*size+bones[82].xyz;
+  vec3 r=turn(bones[89],vec3(.872,-.060,-.004))*size+bones[88].xyz;
+  vec3 across=normalize(l-r)*sign(fishAt.y);
+  // The leading thigh rolls over the trailing one. Curve their contact
+  // surface with the stride, using the same surface on both sides.
+  vec3 rel=world-.5*(l+r);
+  vec3 leftAxis=turn(bones[83],vec3(.9965,.083,0.));
+  vec3 rightAxis=turn(bones[89],vec3(.9965,-.083,0.));
+  float along=dot(rel,normalize(leftAxis+rightAxis))/size;
+  float skew=dot(leftAxis-rightAxis,vec3(0.,0.,1.));
+  float drift=.014*size*skew*smoothstep(.05,.175,along);
+  // Keep the inner thigh anchored to the pelvis as the femurs fan out.
+  // Follow the widening angle progressively below the muscle belly.
+  float sep=dot(rel,across)+sign(fishAt.y)*drift;
+  float spread=max(0.,.5*dot(leftAxis-rightAxis,normalize(l-r))-.06);
+  float distanceOnLeg=shaft?aux:.155*socket;
+  float anchor=(shaft?1.:weight)*(1.-smoothstep(.073,.213,distanceOnLeg));
+  float medial=1.-smoothstep(.035,.110,abs(huskAt.y));
+  float tuck=smoothstep(.86,1.,limb)*spread*anchor*medial*max(0.,along)*size;
+  world-=across*tuck;
+  sep-=tuck;
+  float contactWeight=smoothstep(.86,1.,limb)*(shaft?1.-smoothstep(.22,.33,aux):smoothstep(.0,.34,socket));
+  float rounded=.5*(sqrt(sep*sep+.000016)-sep);
+  world+=contactWeight*rounded*across;
+  float press=contactWeight*(1.-smoothstep(-.008,.014,sep));
+  normal=normalize(normal-.28*press*across);
+ }
  // Unfold the fin markings along with the skin. The fish and
  // grown shoulder occupy different sections of the trunk.
  if(shoulder || sleeve){
@@ -894,6 +955,32 @@ void corrupt(inout Coat o,vec3 t,float v,float k){
  c*=1.-.48*o.marks.x*pattern;
  c=mix(c,paint(.63,.634,.522),.094*o.marks.y*pattern);
  c=mix(c,paint(.47,.184,.09),.35*o.marks.z*pattern);
+ if(arm<.5 && p.x>.60 && p.x<1.22){
+  float d=abs(p.y);
+  float ventral=smoothstep(-.008,.034,-p.z);
+  float base=smoothstep(.82,.964,p.x)*(1.-smoothstep(.022,.070,d));
+  float medial=smoothstep(.03,.115,aux)*(1.-smoothstep(.17,.30,aux));
+  c*=1.-.50*base*(1.-.78*medial);
+
+  float angle=sqrt(d*d+.000065);
+  float arc=p.x-.62*angle+2.55*angle*angle+.004*sin(46.*p.y)+.002*warp.x;
+  float track=d-.044-.23*(p.x-.786)+.004*warp.y;
+  float tendon=exp(-pow(abs(track)/.012,2.));
+  float zone=ventral*exp(-pow(abs(p.x-.795)/.12,2.));
+  float groove=0.;
+  for(int j=0;j<4;j++){
+   float b=float(j);
+   float h=arc-(.698+.040*b-.00083*b*b);
+   groove+=exp(-pow(abs(h-.014)/.0044,2.));
+  }
+  float inner=1.-smoothstep(-.014,.012,track);
+  float fibre=n(vec2(track*72.,p.x*2.));
+  c=mix(c,paint(.061,.152,.13)*(.75+.53*marbling),.48*zone*(1.-inner));
+  c=mix(c,paint(.57,.55,.406)*(.86+.60*fibre),.48*zone*tendon);
+  c*=1.-zone*(.54*groove*inner+.32*exp(-pow(abs(track+.015)/.006,2.)));
+  o.height+=k*zone*(.0019*tendon-.0014*groove*inner);
+
+ }
  o.color=mix(o.color,c,k);
  o.metal=mix(o.metal,.017+.042*mantle,k);
  o.rough=mix(o.rough,clamp(.365-.11*mantle+.085*pore-.09*veins+.10*groove*plates,.21,.57),k);
@@ -1145,6 +1232,7 @@ void main(){
  vec3 ember=normalize(vec3(.72,.62,.12));
  float rim=pow(1.-shy,2.4)*max(dot(N,ember)*.7+.45,0.);
  float sheltered=kind==3?1.-.82*k:1.;
+ if((kind==0 || kind==7)&&arm<.5)rim*=1.-.94*smoothstep(.81,.94,rest.x)*(1.-smoothstep(.025,.072,abs(rest.y)));
  rim*=sheltered;
  c+=dread*dread*rim*vec3(.62,.045,.028)*.95*mix(.35,1.,hollow);
  vec3 cold=normalize(vec3(-.85,.40,.25));
@@ -1153,6 +1241,11 @@ void main(){
   vec3 lamp=normalize(L+vec3(0.,0.,.25));
   c+=vec3(1.)*smoothstep(.979,.993,dot(R,lamp))*mix(.75,1.2,dread);
   c+=k*vec3(.71,.88,.99)*smoothstep(.992,.998,dot(R,normalize(vec3(-.33,-1.,.21))));
+ }
+ if((kind==0||kind==7)&&arm<.5){
+  float fold=(1.-smoothstep(.94,1.10,rest.x))*smoothstep(.801,.907,rest.x)*(1.-smoothstep(.022,.070,abs(rest.y)));
+  float seam=1.-smoothstep(.002,.037,abs(rest.y));
+  c*=1.-vec3(.69,.62,.59)*fold*k*mix(.24,.75,seam);
  }
  c=c/(1.+.22*c);
  vec3 rgb=pow(max(c,0.),vec3(1./2.2));
@@ -1177,7 +1270,7 @@ fn spray_vert() -> str { r###"#version 300 es
 precision highp float;
 layout(location=0) in vec3 seed;
 layout(location=1) in vec2 corner;
-uniform vec4 burst;
+uniform vec4 burst,jet;
 uniform float power,time;
 uniform vec3 eye;
 uniform mat4 view;
@@ -1190,7 +1283,29 @@ void main(){
  gleam=k;
  vec3 p,v;
  float r;
- if(power>0.){
+ if(power>0. && jet.z>0.){
+  // Six neighbouring drops peel away from each lobe of the splash.
+  // Stagger both origin and launch angle. A few jets break almost
+  // vertically, while the heavier fragments carry down the sheet.
+  float id=float(gl_VertexID/36)+burst.y;
+  vec3 h=fract(id*vec3(.1031,.1030,.0973));
+  h+=dot(h,h.yzx+33.33);
+  h=fract((h.xxy+h.yzz)*h.zyx);
+  float delay=jet.z*(.92*h.x+.08*seed.y),t=max(0.,burst.w-delay);
+  vec2 side=vec2(-jet.y,jet.x)*(h.y<.5?-1.:1.);
+  float radial=fract(h.y*2.);
+  float muscle=sin(3.14159*delay/jet.z);
+  float force=(.72+.56*power)*(.73+.30*muscle);
+  float out1=(.05+2.60*radial+.68*(seed.x-.5))*force;
+  float up=(.52+3.42*h.z*h.z+.88*(seed.z-.5))*force;
+  vec2 drift=jet.xy*(.20+1.96*k-.65*h.z)+side*out1;
+  vec2 origin=burst.xy+jet.xy*(.56*delay+.23*(k-.5))+side*(.024+.10*radial+.02*muscle);
+  p=vec3(origin+drift*t,burst.z+.032+up*t-4.905*t*t);
+  v=vec3(drift,up-9.81*t);
+  r=(.0015+.0073*seed.y*seed.y)*(.68+.42*muscle)*(1.-.43*h.z);
+  r*=smoothstep(0.,.017,t)*(1.-smoothstep(.115,.33,t));
+  gleam=.62+.38*k;
+ }else if(power>0.){
   float t=max(0.,burst.w-.10*seed.y);
   vec2 way=vec2(cos(a),sin(a));
   float out1=power*(.12+.95*seed.y*seed.y),up=power*(.9+2.7*seed.z*(1.-.55*seed.y));
@@ -1239,6 +1354,8 @@ uniform vec3 eye;
 uniform mat4 view;
 uniform vec2 scale;
 uniform float time;
+uniform vec4 parting;
+out vec2 wash;
 out vec3 world;
 out vec3 flow;
 out vec3 barkNormal;
@@ -1249,6 +1366,7 @@ out vec3 sunCoord;
 flat out int type;
 void main(){
  world=point;
+ wash=vec2(0.);
  type=int(attr.x);
  tint=attr.y;
  leafUV=vec2(0.);
@@ -1300,6 +1418,26 @@ void main(){
   leafUV=vec2(impact,boil);
   world.z+=crest+(.042+.076*attr.y+.018*surge)*(swell+.20*chop);
   world.y+=surge*.077*chop;
+  // Depress the sheet under the fish and roll displaced water up
+  // along its flanks. Let the current close behind the fish.
+  float force=length(parting.zw);
+  vec2 delta=point.xy-parting.xy;
+  if(force>.001 && dot(delta,delta)<.81){
+   vec2 forward=parting.zw/force;
+   vec2 side=vec2(-forward.y,forward.x);
+   float along=dot(delta,forward);
+   float lateral=dot(delta,side)+.048*chop+.045*boil;
+   float behind=max(-along,0.);
+   float halfWidth=.115+.44*behind+.068*swell;
+   float breadth=.052+.16*behind;
+   float edge=(abs(lateral)-halfWidth)/breadth;
+   float reach=force*(1.-smoothstep(.03,.31,along))*(1.-smoothstep(.08,.62,behind));
+   float ridge=exp(-edge*edge)*reach*(1.+.65*boil);
+   float hollow=exp(-lateral*lateral/(.014+.03*behind))*reach;
+   world.z+=.147*ridge-.116*hollow;
+   world.xy+=side*(lateral*.31*hollow);
+   wash=vec2(hollow,ridge);
+  }
  }
  if(type==6){
   // Continuous bursts at each waterfall. A shared clock fans several
@@ -1477,6 +1615,37 @@ void main(){
   world=mix(world,turn(q,p+(limb-change)*(huskAt-fishAt))*size+bones[bone*2].xyz,weight);
   normal=normalize(mix(normal,turn(q,n),weight));
   axis=mix(axis,turn(q,vec3(1.,0.,0.)),weight);
+ }
+ // Smooth contact on the plane between the two moving hip joints.
+ // Saturate only the innermost surface so the adductors compress when
+ // the knees fold in, and release again when the thighs spread.
+ if(((!shoulder && socket>0.) || (shaft && aux<.33)) && limb>.86){
+  vec3 l=turn(bones[83],vec3(.872,.060,-.004))*size+bones[82].xyz;
+  vec3 r=turn(bones[89],vec3(.872,-.060,-.004))*size+bones[88].xyz;
+  vec3 across=normalize(l-r)*sign(fishAt.y);
+  // The leading thigh rolls over the trailing one. Curve their contact
+  // surface with the stride, using the same surface on both sides.
+  vec3 rel=world-.5*(l+r);
+  vec3 leftAxis=turn(bones[83],vec3(.9965,.083,0.));
+  vec3 rightAxis=turn(bones[89],vec3(.9965,-.083,0.));
+  float along=dot(rel,normalize(leftAxis+rightAxis))/size;
+  float skew=dot(leftAxis-rightAxis,vec3(0.,0.,1.));
+  float drift=.014*size*skew*smoothstep(.05,.175,along);
+  // Keep the inner thigh anchored to the pelvis as the femurs fan out.
+  // Follow the widening angle progressively below the muscle belly.
+  float sep=dot(rel,across)+sign(fishAt.y)*drift;
+  float spread=max(0.,.5*dot(leftAxis-rightAxis,normalize(l-r))-.06);
+  float distanceOnLeg=shaft?aux:.155*socket;
+  float anchor=(shaft?1.:weight)*(1.-smoothstep(.073,.213,distanceOnLeg));
+  float medial=1.-smoothstep(.035,.110,abs(huskAt.y));
+  float tuck=smoothstep(.86,1.,limb)*spread*anchor*medial*max(0.,along)*size;
+  world-=across*tuck;
+  sep-=tuck;
+  float contactWeight=smoothstep(.86,1.,limb)*(shaft?1.-smoothstep(.22,.33,aux):smoothstep(.0,.34,socket));
+  float rounded=.5*(sqrt(sep*sep+.000016)-sep);
+  world+=contactWeight*rounded*across;
+  float press=contactWeight*(1.-smoothstep(-.008,.014,sep));
+  normal=normalize(normal-.28*press*across);
  }
  // Unfold the fin markings along with the skin. The fish and
  // grown shoulder occupy different sections of the trunk.

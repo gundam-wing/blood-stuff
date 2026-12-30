@@ -14,6 +14,7 @@ uniform sampler2D field,leaves;
 uniform sampler2DShadow shade;
 uniform sampler2D fishTex,fishDepth;
 uniform vec4 wake;
+in vec2 wash;
 uniform float present;
 uniform vec3 eye;
 uniform float time;
@@ -101,6 +102,10 @@ void main(){
   // Dark seams open behind the rolling crest as clear water wells up.
   float seams=smoothstep(.16,.51,-surge-.34*boil-.25*roil);
   fill-=.19*seams*pool*(1.-impact)*core;
+  // Show the wet cut against white water, with a broken foam edge.
+  float cut=wash.x*(.91+.51*lace+.18*roil);
+  float comb=wash.y*(1.+.39*roil+.42*lace);
+  fill+=.70*comb-1.06*cut;
   float foam=smoothstep(.27,.69,fill);
   float fringe=smoothstep(.13,.43,fill)*(1.-smoothstep(.43,.68,fill));
   float web=fringe*(.17*film+.16*fizz+.29*spindrift);
@@ -127,6 +132,8 @@ void main(){
   froth+=mix(walls,.095*streaks,sheetFace)+.117*frothGrain+.065*grain+.047*lace;
   froth+=.069*(surface.z-.78)+.21*boil*impact+.022*sheetFace+.047*crown*pool;
   water+=.065*lace+.05*surge+.055*fresnel+.025*grain;
+  water*=1.-.44*clamp(cut,0.,1.);
+  froth+=.30*comb+.18*wash.y*fizz-.19*cut;
   rgb=mix(water,froth,foam);
   rgb+=.057*web+.075*smoothstep(.29,.55,lace)*smoothstep(.24,.66,tint);
   // The trout is drawn to its own target. Look it up through the refracting

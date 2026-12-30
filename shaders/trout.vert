@@ -102,6 +102,37 @@ void main(){
   normal=normalize(mix(normal,turn(q,n),weight));
   axis=mix(axis,turn(q,vec3(1.,0.,0.)),weight);
  }
+ // Smooth contact on the plane between the two moving hip joints.
+ // Saturate only the innermost surface so the adductors compress when
+ // the knees fold in, and release again when the thighs spread.
+ if(((!shoulder && socket>0.) || (shaft && aux<.33)) && limb>.86){
+  vec3 l=turn(bones[83],vec3(.872,.060,-.004))*size+bones[82].xyz;
+  vec3 r=turn(bones[89],vec3(.872,-.060,-.004))*size+bones[88].xyz;
+  vec3 across=normalize(l-r)*sign(fishAt.y);
+  // The leading thigh rolls over the trailing one. Curve their contact
+  // surface with the stride, using the same surface on both sides.
+  vec3 rel=world-.5*(l+r);
+  vec3 leftAxis=turn(bones[83],vec3(.9965,.083,0.));
+  vec3 rightAxis=turn(bones[89],vec3(.9965,-.083,0.));
+  float along=dot(rel,normalize(leftAxis+rightAxis))/size;
+  float skew=dot(leftAxis-rightAxis,vec3(0.,0.,1.));
+  float drift=.014*size*skew*smoothstep(.05,.175,along);
+  // Keep the inner thigh anchored to the pelvis as the femurs fan out.
+  // Follow the widening angle progressively below the muscle belly.
+  float sep=dot(rel,across)+sign(fishAt.y)*drift;
+  float spread=max(0.,.5*dot(leftAxis-rightAxis,normalize(l-r))-.06);
+  float distanceOnLeg=shaft?aux:.155*socket;
+  float anchor=(shaft?1.:weight)*(1.-smoothstep(.073,.213,distanceOnLeg));
+  float medial=1.-smoothstep(.035,.110,abs(huskAt.y));
+  float tuck=smoothstep(.86,1.,limb)*spread*anchor*medial*max(0.,along)*size;
+  world-=across*tuck;
+  sep-=tuck;
+  float contactWeight=smoothstep(.86,1.,limb)*(shaft?1.-smoothstep(.22,.33,aux):smoothstep(.0,.34,socket));
+  float rounded=.5*(sqrt(sep*sep+.000016)-sep);
+  world+=contactWeight*rounded*across;
+  float press=contactWeight*(1.-smoothstep(-.008,.014,sep));
+  normal=normalize(normal-.28*press*across);
+ }
  // Unfold the fin markings along with the skin. The fish and
  // grown shoulder occupy different sections of the trunk.
  if(shoulder || sleeve){

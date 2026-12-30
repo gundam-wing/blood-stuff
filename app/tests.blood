@@ -157,20 +157,61 @@ test "the posed trout follows gravity in playback seconds until reentry or the f
 test "spray begins at the moving snout on the water surface and ages in seconds" {
     let m=simulate()
     let last=0.0
-    for i in [0u64,4,5,1,2] {
+    for i in [6u64,0,4,5,7,1,2] {
         let hit=m.events[i]
         assert hit.sec>last
         last=hit.sec
         assert (hit.at.z-waterline(hit.at)).abs()<0.001
         let a=m.nose(hit.sec-0.01)
         let b=m.nose(hit.sec+0.01)
-        let rising=i==2 || i==4
+        let rising=i==2 || i==4 || hit.release>0.0
         assert (a.z<waterline(a))==rising
         assert (b.z>waterline(b))==rising
         assert (m.splash(hit.sec+0.1,i).age-0.1).abs()<0.00001
         assert hit.power>0.35 && hit.power<=1.25
     }
     assert m.events[1].power>m.events[5].power
+}
+
+test "each waterfall opens under the trout until the tail clears the lip" {
+    let m=simulate()
+    for i in [6u64,7] {
+        let hit=m.events[i]
+        assert hit.release>0.15 && hit.release<0.32
+        assert m.sample(hit.sec+hit.release-STEP).wet>0.001
+        assert m.sample(hit.sec+hit.release).wet<=0.001
+        assert m.parting(hit.sec-STEP).1.norm()==0.0
+        let wash=m.parting(hit.sec+0.11)
+        assert wash.1.norm()>0.40 && wash.1.y<0.0
+        assert wash.1.dot(m.sample(hit.sec+0.11).vel)>0.8
+        assert wash.0.sub(hit.at).dot(hit.heading)>0.0
+        assert m.parting(hit.sec+hit.release+0.14).1.norm()<wash.1.norm()
+        assert m.parting(hit.sec+hit.release+0.29).1.norm()==0.0
+    }
+    assert m.parting(4.83).1.norm()>0.4
+    assert m.parting(4.12).1.norm()==0.0
+}
+
+test "the tail sweeps both ways in flight without snapping on reentry" {
+    let m=simulate()
+    let prev=0.0
+    let low=0.0f64
+    let high=0.0f64
+    for frame in 0..65 {
+        let sec=3.80+frame.to_f64()*0.01
+        let p=m.perform(sec,P3 {})
+        // Signed tail deflection relative to the snout and trunk.
+        let axis=p.place[4].sub(p.at(0,P3 {},joint(0,0.0)))
+        let tip=p.at(11,p3(1.0,0.0,0.0),joint(10,0.0))
+        let bend=tip.sub(p.place[4]).dot(p3(-axis.y,axis.x,0.0).unit())
+        if frame>0 {assert (bend-prev).abs()<0.055}
+        if sec>=3.96 && sec<=4.26 {
+            low=low.min(bend)
+            high=high.max(bend)
+        }
+        prev=bend
+    }
+    assert low< -0.13 && high>0.13
 }
 
 test "the swimming stroke builds into takeoff then coasts with no water contact" {
@@ -311,6 +352,22 @@ test "skin rows stay ordered and the belly seam coincides during the neck stretc
             assert (a.swell-b.swell).abs()<0.000001
             last=point.x
         }
+    }
+}
+
+test "the transformed tail trails behind the pelvis through the crouch and idle" {
+    let motion=simulate()
+    let back=p3(-0.10,1.0,0.0).unit()
+    for i in 0..481 {
+        let sec=9.4+i.to_f64()*0.05
+        let p=motion.perform(sec,motion.chase(sec).eye())
+        let hips=p.place[6]
+        // Even the first free section must leave the pelvis rearward.
+        // Check the fin as well, so it cannot curl back between the knees.
+        assert p.place[7].sub(hips).dot(back)>0.03
+        assert p.place[11].sub(hips).dot(back)>0.30
+        let tip=attached(p,11,p3(1.415,0.0,0.0))
+        assert tip.sub(hips).dot(back)>0.38
     }
 }
 
@@ -647,4 +704,38 @@ test "both upper arms share their first ring with the chest" {
 }
 test "both thighs share their first ring with the belly" {
     check_socket(creature(),HIP)
+}
+
+test "planted feet remain locked to the bed while rising and breathing" {
+    let motion=simulate()
+    let first=motion.perform(13.0,P3 {})
+    for i in 0..341 {
+        let p=motion.perform(13.0+0.05*i.to_f64(),P3 {})
+        let across=p3(-1.0,-0.1,0.0).unit()
+        let ankles=p.place[LEG_L+2].sub(p.place[LEG_R+2])
+        let knees=p.place[LEG_L+1].sub(p.place[LEG_R+1])
+        assert (ankles.dot(across)-0.534).abs()<0.0001
+        assert (knees.dot(across)-0.304).abs()<0.0001
+        assert (ankles.dot(p3(0.1,-1.0,0.0).unit())-0.444).abs()<0.0001
+        for leg in [LEG_L,LEG_R] {
+            let ankle=p.place[leg+2]
+            let sign=if leg==LEG_L {1.0f64}else{-1.0}
+            assert ankle.sub(p3(POOL_X,POOL_Y,0.0)).dot(across)*sign>0.09
+            assert p.place[leg+1].sub(p3(POOL_X,POOL_Y,0.0)).dot(across)*sign>0.055
+            assert (ankle.z+0.307).abs()<0.0001
+            assert ankle.sub(first.place[leg+2]).norm()<0.0001
+        }
+    }
+}
+
+test "inner thigh tapers into the shared hip without moving the knee" {
+    let pi=3.14159265359
+    for side in [1.0f64,-1.0] {
+        let medial=adductor(side,pi,0.066)
+        assert medial.y*side < -0.035
+        assert adductor(side,pi,0.0).norm()==0.0
+        assert adductor(side,0.0,0.066).norm()<0.001
+        assert adductor(side,pi,0.160).norm()<0.012
+        assert adductor(side,pi,0.360).norm()<0.00001
+    }
 }

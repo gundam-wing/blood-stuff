@@ -6,6 +6,8 @@ uniform vec3 eye;
 uniform mat4 view;
 uniform vec2 scale;
 uniform float time;
+uniform vec4 parting;
+out vec2 wash;
 out vec3 world;
 out vec3 flow;
 out vec3 barkNormal;
@@ -16,6 +18,7 @@ out vec3 sunCoord;
 flat out int type;
 void main(){
  world=point;
+ wash=vec2(0.);
  type=int(attr.x);
  tint=attr.y;
  leafUV=vec2(0.);
@@ -67,6 +70,26 @@ void main(){
   leafUV=vec2(impact,boil);
   world.z+=crest+(.042+.076*attr.y+.018*surge)*(swell+.20*chop);
   world.y+=surge*.077*chop;
+  // Depress the sheet under the fish and roll displaced water up
+  // along its flanks. Let the current close behind the fish.
+  float force=length(parting.zw);
+  vec2 delta=point.xy-parting.xy;
+  if(force>.001 && dot(delta,delta)<.81){
+   vec2 forward=parting.zw/force;
+   vec2 side=vec2(-forward.y,forward.x);
+   float along=dot(delta,forward);
+   float lateral=dot(delta,side)+.048*chop+.045*boil;
+   float behind=max(-along,0.);
+   float halfWidth=.115+.44*behind+.068*swell;
+   float breadth=.052+.16*behind;
+   float edge=(abs(lateral)-halfWidth)/breadth;
+   float reach=force*(1.-smoothstep(.03,.31,along))*(1.-smoothstep(.08,.62,behind));
+   float ridge=exp(-edge*edge)*reach*(1.+.65*boil);
+   float hollow=exp(-lateral*lateral/(.014+.03*behind))*reach;
+   world.z+=.147*ridge-.116*hollow;
+   world.xy+=side*(lateral*.31*hollow);
+   wash=vec2(hollow,ridge);
+  }
  }
  if(type==6){
   // Continuous bursts at each waterfall. A shared clock fans several
