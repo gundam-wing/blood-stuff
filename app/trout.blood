@@ -92,19 +92,20 @@ struct Vert {
     w:f64=0.0
     delay:f64=0.0
     tex:P3=P3 {}
+    swell:f64=0.0
 }
 struct Skin { verts:Vec<Vert>, tris:Vec<u32> }
 fn Skin.new()->Skin { Skin {verts:[],tris:[]} }
+fn Skin.quad(mut k:Skin,p:u64,q:u64,u:u64,v:u64) {
+    for id in [p,q,u,p,u,v] { k.tris.push(id.to_u32()) }
+}
 fn Skin.lattice(mut k:Skin,base:u64,rows:u64,cols:u64,wrap:bool) {
     let last=if wrap {cols}else{cols-1}
     for r in 0..rows-1 {
         for i in 0..last {
             let j=(i+1)%cols
-            let p=(base+r*cols+i).to_u32()
-            let q=(base+(r+1)*cols+i).to_u32()
-            let u=(base+(r+1)*cols+j).to_u32()
-            let v=(base+r*cols+j).to_u32()
-            for id in [p,q,u,p,u,v] { k.tris.push(id) }
+            if base==0 && (HIP.opening(r,i) || SHOULDER.opening(r,i)) {continue}
+            k.quad(base+r*cols+i,base+(r+1)*cols+i,base+(r+1)*cols+j,base+r*cols+j)
         }
     }
 }
@@ -135,6 +136,12 @@ fn Skin.finish(mut k:Skin) {
         // The two corneas face different directions. Keep their analytic
         // normals instead of flipping the grown eye towards the fish axis.
         if v.kind==2.0 { continue }
+        // Interior samples under the limb openings are retained for
+        // cross-section indexing but do not contribute triangles.
+        if i<BODY_ROWS*BODY_COLS && a.norm()<0.5 && b.norm()<0.5 {
+            a=p3(0.0,v.f.y,v.f.z).unit()
+            b=p3(0.0,v.m.y,v.m.z).unit()
+        }
         // Tube rings in the fish occupy almost the same plane at the
         // fin root. Their collapsed normals can alternate sign ring by
         // ring. Start with the radial normal and blend into the muscle.
@@ -161,9 +168,9 @@ fn push3(mut b:std.bytes.Bytes,p:P3) {
     b.push_u32_le(p.y.to_f32().to_bits())
     b.push_u32_le(p.z.to_f32().to_bits())
 }
-const SKIN_STRIDE:u32=84
+const SKIN_STRIDE:u32=88
 fn Skin.pack(k:Skin)->std.bytes.Bytes {
-    let out=std.bytes.Bytes.with_capacity(k.verts.len()*84)
+    let out=std.bytes.Bytes.with_capacity(k.verts.len()*SKIN_STRIDE.to_u64())
     for v in k.verts {
         push3(mut out,v.f)
         out.push_u32_le(v.kind.to_f32().to_bits())
@@ -176,6 +183,7 @@ fn Skin.pack(k:Skin)->std.bytes.Bytes {
         out.push_u32_le(v.w.to_f32().to_bits())
         out.push_u32_le(v.delay.to_f32().to_bits())
         push3(mut out,v.tex)
+        out.push_u32_le(v.swell.to_f32().to_bits())
     }
     move out
 }
@@ -321,7 +329,13 @@ fn Skin.body(mut k:Skin) {
             // Restrict variation to the radial displacement. Varying the
             // stretch per vertex used to invert whole rows across the ribs.
             let delay=0.5+0.15*noise(x*4.5+c(th),s(th)*1.5)
-            k.verts.push(Vert {f:trout_at(x,th),m,kind:0.0,aux:inner,a:rig.a,b:rig.b,w:rig.w,delay,tex:p3(x,along,c(th))})
+            // A temporary roll of flesh joins each fin to its girdle.
+            // Keep it lateral so the ribs and belly seam stay ordered.
+            let flank=s(th).abs()
+            let shoulder=0.026*bell(x,0.309,0.058)*bell(c(th),-0.26,0.66)
+            let hip=0.031*bell(x,0.506,0.047)*bell(c(th),-0.45,0.72)
+            let swell=(shoulder+hip)*flank*flank
+            k.verts.push(Vert {f:trout_at(x,th),m,swell,kind:0.0,aux:inner,a:rig.a,b:rig.b,w:rig.w,delay,tex:p3(x,along,c(th))})
         }
     }
     k.lattice(base,rows,cols,true)
@@ -614,7 +628,10 @@ fn Skin.tail_fin(mut k:Skin) {
             let b=j.to_f64()/14.0
             let long=0.098+0.020*a.abs().pow(2.0)-0.012*smooth((a.abs()-0.9)/0.1)
             let f=p3(0.898+long*b,0.0,a*(0.045+0.072*b.pow(0.8)*(0.75+0.25*b)))
-            let m=p3(1.285+0.13*b*(1.0-0.5*(s(a*21.0)).abs()*b),0.0,a*(0.008+0.034*b))
+            // Cup the shrinking fin so its central rays retain width
+            // even when viewed edge-on between the legs.
+            let fold=(a*a-0.35)*(0.006+0.013*ramp(b,0.0,0.50))
+            let m=p3(1.285+0.13*b*(1.0-0.5*(s(a*21.0)).abs()*b),fold,a*(0.008+0.034*b))
             let rig=bind_at(JF,0.90+0.06*b)
             k.verts.push(Vert {f,m,n:p3(0.0,0.0001,0.0),q:p3(0.0,0.0001,0.0),kind:1.0,aux:b,a:rig.a,b:rig.b,w:rig.w,delay:0.6,tex:p3((a+1.0)*9.5,0.5+0.5*a,4.0)})
         }
@@ -675,6 +692,91 @@ fn limb_bind(t:f64,arm:bool,first:u64)->Bind {
         Bind {a:base+1.0,b:base+2.0,w:smooth((t-end)/span+0.5)}
     }
 }
+// The first ring of each limb uses the torso grid itself. The rectangular
+// patch around it must contain the fin root and the fully grown joint.
+@derive(Copy)
+struct Socket {row:u64,col:u64,rows:u64,cols:u64,start:f64}
+const HIP:Socket=Socket {row:220,col:28,rows:16,cols:16,start:0.155}
+const SHOULDER:Socket=Socket {row:143,col:25,rows:33,cols:18,start:0.122}
+const RIM:u64=4
+const RING_COUNT:u64=8*RIM
+fn Socket.opening(h:Socket,r:u64,col:u64)->bool {
+    // Column 48 is doubled at the belly seam.
+    let j=if col<48 {col}else{BODY_COLS-1-col}
+    r>=h.row-RIM && r<h.row+RIM && j>=h.col-RIM && j<h.col+RIM
+}
+fn Socket.ring(h:Socket,side:f64,j:u64)->u64 {
+    let i=(j+RIM)%RING_COUNT
+    let edge=i/(2*RIM)
+    let u=i%(2*RIM)
+    let r=if edge==0 {h.row-RIM}else if edge==1 {h.row-RIM+u}else if edge==2 {h.row+RIM}else{h.row+RIM-u}
+    let col=if edge==0 {h.col+RIM-u}else if edge==1 {h.col-RIM}else if edge==2 {h.col-RIM+u}else{h.col+RIM}
+    r*BODY_COLS+(if side>0.0 {col}else{BODY_COLS-col})
+}
+
+// Flow from the curved body into the first ring. The last Bezier
+// handle follows the axis and taper of the upper arm or thigh.
+fn Skin.socket(mut k:Skin,h:Socket,l:Limb,side:f64,arm:bool) {
+    let rows=h.rows.to_f64()
+    let cols=h.cols.to_f64()
+    let rim=RIM.to_f64()
+    for r in h.row-h.rows+1..h.row+h.rows {
+        for j in h.col-h.cols+1..h.col+h.cols {
+            let x=r.to_f64()-h.row.to_f64()
+            let y=j.to_f64()-h.col.to_f64()
+            // Nested rectangles shrink to a square at the shared ring.
+            let u=((rows-x.abs())/(rows-rim)).min((cols-y.abs())/(cols-rim))
+            if u>=1.0 {continue}
+            let dx=x/mix(rows,rim,u)
+            let dy=y/mix(cols,rim,u)
+            let col=if side>0.0 {j}else{BODY_COLS-j}
+            let id=r*BODY_COLS+col
+            let old=k.verts[id]
+            let fx=0.21+0.34*(h.row.to_f64()+rows*dx-110.0)/130.0
+            let th=(h.col.to_f64()+cols*dy)*6.28318530718/96.0
+            let angle=if dx<=-0.99999 {-dy}else if dy<=-0.99999 {2.0+dx}else if dx>=0.99999 {4.0+dy}else{6.0-dx}
+            let a=angle*0.785398163397
+            let radial=l.across.mul(c(a)).add(p3(0.0,0.0,s(a)))
+            let inner=l.root.add(l.dir.mul(h.start)).add(radial.mul(if arm {0.049f64}else{0.058}))
+            // Keep the gill slits, collarbones and first ribs on the
+            // torso before the skin turns outwards over the deltoid.
+            let neck=if arm {0.36f64}else{0.0}
+            let t=((u-neck)/(1.0-neck)).max(0.0)
+            let v=1.0-t
+            let bx=mix(fx,0.333,u.min(neck))
+            let bt=mix(th,1.57,u.min(neck))
+            let outer=husk_at(bx,bt)
+            outer.y*=side
+            let tangent=husk_at(bx-0.013*dx,bt-0.34*dy)
+            tangent.y*=side
+            let handle=inner.sub(l.dir.mul(0.066)).add(radial.mul(if arm {0.014f64}else{0.009}))
+            let m=outer.mul(v*v*v).add(tangent.mul(3.0*t*v*v)).add(handle.mul(3.0*t*t*v)).add(inner.mul(t*t*t))
+            let xf=mix(fx,l.seed.x,u)
+            let theta=mix(th,if arm {2.26f64}else{2.794},u)
+            let f=trout_at(xf,theta)
+            f.y*=side
+            f=f.lerp(l.seed,ramp(u,0.82,1.0))
+            let bind=bind_at(JF,xf)
+            // Follow the arc of the original trout up to the fin root.
+            let along=0.0
+            let prev=trout_at(xf,0.0)
+            for sample in 1..17 {
+                let next=trout_at(xf,theta*sample.to_f64()/16.0)
+                along+=next.sub(prev).norm()
+                prev=next
+            }
+            // The pectoral fin moves back along the trunk to the shoulder.
+            // Carry both positions. The fish already stores xf in f.x,
+            // leaving tex.x and the delay slot free for the collar.
+            let uv=p3(if arm {bx}else{xf},side*along,c(theta))
+            let delay=if arm {bt/3.14159265}else{0.5}
+            // Negative aux identifies a socket. The two bands select
+            // the arm or leg growth track without another vertex input.
+            let blend=if arm {-2.0-t}else{-t}
+            k.verts[id]=Vert {f,m,aux:blend,a:bind.a,b:bind.b,w:bind.w,delay,tex:uv,swell:old.swell*v}
+        }
+    }
+}
 fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
     let ts=[0.0f64,0.05,0.12,0.20,0.28,0.335,0.42,0.52,0.62,0.665,0.70,0.735,0.765]
     let wide=[0.059f64,0.058,0.048,0.038,0.032,0.033,0.036,0.028,0.020,0.020,0.029,0.040,0.034]
@@ -688,13 +790,14 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
     let base=k.verts.len()
     let up=p3(0.0,0.0,1.0)
     let rows=if arm {121u64}else{72}
-    let cols=if arm {36u64}else{20}
+    let h=if arm {SHOULDER}else{HIP}
+    let cols=RING_COUNT
+    let side=if first==ARM_L || first==LEG_L {1.0f64}else{-1.0}
     for r in 0..rows {
-        // A rounded cap buries the open end in the body.
-        let t=(long+0.05)*r.to_f64()/(rows-1).to_f64()-0.05
-        let dome=if t<0.0 {(1.0-t*t/0.0025).max(0.0).sqrt()}else{1.0}
-        let e=dome*(if arm {curve(ts,wide,t)}else{curve(ls,lw,t)})
-        let n=dome*(if arm {curve(ts,deep,t)}else{curve(ls,ld,t)})
+        let start=h.start
+        let t=mix(start,long,r.to_f64()/(rows-1).to_f64())
+        let e=if arm {curve(ts,wide,t)}else{curve(ls,lw,t)}
+        let n=if arm {curve(ts,deep,t)}else{curve(ls,ld,t)}
         let rig=limb_bind(t,arm,first)
         let calf=if arm {0.0}else{0.014*bell(t,0.52,0.07)}
         let cord=0.0030*smooth((t-0.1)/0.1)
@@ -706,12 +809,27 @@ fn Skin.tube(mut k:Skin,l:Limb,arm:bool,first:u64) {
             let sinew=cord*bell(c(3.0*a+t*7.0),1.0,0.5)+tendon+cap
             let radial=l.across.mul((e+sinew)*c(a)).add(up.mul((n+sinew)*s(a)+calf))
             let m=l.root.add(l.dir.mul(t)).add(radial)
-            let f=l.seed.add(radial.mul(0.09))
-            k.verts.push(Vert {f,m,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.5,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))})
+            let f=l.seed.add(radial.mul(0.09*ramp(t,start,start+0.085)))
+            // Fill the root and joint before the shaft reaches full
+            // length. The offset follows the radial normal, never the
+            // length of the bone, and tapers away at the palm or heel.
+            let swell=radial.norm()*(0.27+0.15*bell(t,0.04,0.17))*(1.0-ramp(t,ankle-0.045,long))
+            let vertex=Vert {f,m,swell,hint:l.across.mul(c(a)).add(up.mul(s(a))),kind:7.0,aux:t,a:rig.a,b:rig.b,w:rig.w,delay:0.5,tex:p3(0.42+t*0.62,0.19*(a-3.14159)*(e+n)*2.6,s(a))}
+            if r==0 { k.verts[h.ring(side,j)]=vertex }else{ k.verts.push(vertex) }
         }
     }
-    k.lattice(base,rows,cols,true)
-    k.cap(base+(rows-1)*cols,cols,true)
+    k.socket(h,l,side,arm)
+    for r in 0..rows-1 {
+        for j in 0..cols {
+            let n=(j+1)%cols
+            let a=if r==0 {h.ring(side,j)}else{base+(r-1)*cols+j}
+            let b=if r==0 {h.ring(side,n)}else{base+(r-1)*cols+n}
+            let c0=base+r*cols+j
+            let d0=base+r*cols+n
+            if side>0.0 {k.quad(a,b,d0,c0)}else{k.quad(a,c0,d0,b)}
+        }
+    }
+    k.cap(base+(rows-2)*cols,cols,side<0.0)
 }
 fn digit_bone(arm:bool,first:u64,j:u64,part:u64)->f64 { if arm {(first+3+2*j+part).to_f64()}else{(first+2).to_f64()} }
 fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
@@ -751,13 +869,13 @@ fn Skin.digits(mut k:Skin,l:Limb,side:f64,arm:bool,first:u64) {
             let ray=fan_fish(side,arm,a)
             for r in 0..15 {
                 let b=r.to_f64()/14.0
-                let web=(if j==0 {0.42f64}else{0.60})*(1.0-0.42*4.0*u*(1.0-u)*b)
+                let web=(if j==0 {0.36f64}else{0.44})*(1.0-0.42*4.0*u*(1.0-u)*b)
                 let p=digit_root(l,arm,j).add(digit_dir(l,arm,j).mul(digit_len(arm,j)*b*web))
                 let q=digit_root(l,arm,j+1).add(digit_dir(l,arm,j+1).mul(digit_len(arm,j+1)*b*web))
                 let m=p.lerp(q,u)
                 let f=l.seed.add(ray.mul(b))
-                let far=if b*web>0.395 {1u64}else{0u64}
-                k.verts.push(Vert {f,m,kind:1.0,aux:b,a:digit_bone(arm,first,j,far),b:digit_bone(arm,first,j+1,far),w:u,delay:0.5,tex:p3(a*13.0,a,if arm {5.0}else{6.0}),hint:p3(0.0,side,0.35)})
+                // Stay on the proximal segment as the fingers flex.
+                k.verts.push(Vert {f,m,kind:1.0,aux:b,a:digit_bone(arm,first,j,0),b:digit_bone(arm,first,j+1,0),w:u,delay:0.5,tex:p3(a*13.0,a,if arm {5.0}else{6.0}),hint:p3(0.0,side,0.35)})
             }
         }
         k.lattice(base,9,15,false)

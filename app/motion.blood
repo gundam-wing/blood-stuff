@@ -116,8 +116,8 @@ fn simulate()->Motion {
         q.wet=next.wet
         path.push(q)
         q=next
-        // Suspend at the top of the breach. Only the transformation can
-        // take over here, after gravity has spent the upward momentum.
+        // Keep ballistic lift through the apex as the torso opens.
+        // The growing legs guide the descent from here.
         if sec>BREACH_SECONDS && q.wet==0.0 && q.vel.z<=0.0 {
             apex=(i+1).to_f64()*STEP+q.vel.z/GRAVITY
             break
@@ -128,8 +128,7 @@ fn simulate()->Motion {
     m.events[0]=m.crossing(2.88,3.18,false)
     m.events[1]=m.crossing(5.36,5.65,false)
     m.events[2]=m.crossing(6.95,7.22,true)
-    // The creature's scripted landing happens after the clock returns to 1:1.
-    m.events[3]=Contact {at:p3(POOL_X,POOL_Y,0.02),sec:DROP+0.42-RUN_GAIN,power:1.0}
+    m.events[3]=m.landing()
     m.events[4]=m.crossing(3.50,3.90,true)
     m.events[5]=m.crossing(4.11,4.55,false)
     m
@@ -149,6 +148,7 @@ fn Motion.sample(m:Motion,sec:f64)->Stroke {
 // Integrate the mass of elliptical slices through the skinned rest shape.
 // Moving the tail or rolling the fish cannot deflect the airborne path.
 fn Pose.body_center(p:Pose)->P3 {
+    let gb=ripen(p.grown.body)
     let total=P3 {}
     let volume=0.0
     for i in 0..32 {
@@ -156,12 +156,14 @@ fn Pose.body_center(p:Pose)->P3 {
         let back=curve(BX,BT,x)
         let belly=curve(BX,BB,x)
         let weight=curve(BX,BW,x)*(back+belly)
-        let rest=p3(x,0.0,(back-belly)*0.5)
+        // Carry the same mass samples into the lengthening torso.
+        let g=ripen(mix(p.grown.head,p.grown.body,ramp(x,0.145,0.21)))
+        let rest=p3(mix(x,stretch(x),g),0.0,(back-belly)*0.5)
         let bind=bind_at(JF,x)
         let a=bind.a.to_u64()
         let b=bind.b.to_u64()
-        let left=p.at(a,rest,joint(if a==0 {0}else{a-1},0.0))
-        let right=p.at(b,rest,joint(if b==0 {0}else{b-1},0.0))
+        let left=p.at(a,rest,joint(if a==0 {0}else{a-1},gb))
+        let right=p.at(b,rest,joint(if b==0 {0}else{b-1},gb))
         total=total.add(left.lerp(right,bind.w).mul(weight))
         volume+=weight
     }
@@ -186,4 +188,24 @@ fn Motion.crossing(m:Motion,start:f64,end:f64,rising:bool)->Contact {
     let b=m.nose(sec+STEP)
     let speed=((b.z-waterline(b))-(a.z-waterline(a))).abs()/(2.0*STEP)
     Contact {at:m.nose(sec),sec,power:(0.27+0.19*speed).min(1.25)}
+}
+
+// A single burst between the ankles as they enter the pool. This can
+// precede the crouch by quite a bit as the legs lengthen on the way down.
+fn Motion.ankles(m:Motion,sec:f64)->P3 {
+    let p=m.perform(sec,P3 {})
+    p.place[LEG_L+2].lerp(p.place[LEG_R+2],0.5)
+}
+fn Motion.landing(m:Motion)->Contact {
+    let lo=m.apex
+    let hi=DROP+0.62-RUN_GAIN
+    for i in 0..12 {
+        let mid=(lo+hi)*0.5
+        let at=m.ankles(mid)
+        if at.z>waterline(at) {lo=mid}else{hi=mid}
+    }
+    let sec=(lo+hi)*0.5
+    let at=m.ankles(sec)
+    let speed=(m.ankles(sec-STEP).z-m.ankles(sec+STEP).z)/(2.0*STEP)
+    Contact {at,sec,power:(0.50+0.25*speed).min(1.0)}
 }

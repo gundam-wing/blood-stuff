@@ -44,7 +44,15 @@ void main(){
  vec2 uv=world.xy+world.z*vec2(.38,.63);
  vec2 side=vec2(world.x+.72*world.y,world.z);
  vec3 rgb;
- if(type==0){
+ if(type==6){
+  // Rounded, glinting spray. Let the depth buffer bury the droplets as
+  // they fall back into the moving surface.
+  float radius=dot(leafUV,leafUV);
+  if(radius>1.) discard;
+  float glint=1.-smoothstep(.04,.58,length(leafUV-vec2(-.31,.32)));
+  rgb=mix(vec3(.46,.51,.55),vec3(1.,.995,.963),
+          clamp(.60+.36*tint+.39*glint-.44*radius*radius-.15*leafUV.y,0.,1.));
+ }else if(type==0){
   vec2 screen=gl_FragCoord.xy/vec2(textureSize(bank,0));
   float core=smoothstep(.21,.82,tint);
   float plunge=flow.z;
@@ -66,23 +74,40 @@ void main(){
   vec2 sheet=vec2(flow.x+.12*world.z,flow.y+.32*world.z);
   vec2 churn=sheet*vec2(1.12,.92)+vec2(.026,.98)*time;
   vec2 tumble=vec2(n(churn*.85),n(churn*1.15+vec2(.042,.036)*time));
-  float frothGrain=n(churn*6.2+tumble*.25)+.65*n(churn*13.4+.12*warp);
-  float cells=abs(n(churn*1.4+tumble*.124)+.21*frothGrain);
-  float ridges=1.-smoothstep(.015,.151,cells);
+  vec3 smallBubbles=texture(field,churn*6.2+tumble*.25).rgb;
+  float frothGrain=smallBubbles.r-.5+.65*n(churn*13.4+.12*warp);
+  // A broad patch of entrained air below each fall, with a frayed
+  // edge and dark water between the separate rafts of bubbles.
+  float impact=leafUV.x;
+  float boil=leafUV.y;
+  vec2 drifting=vec2(flow.x*2.37,flow.y*1.98+1.74*time);
+  vec3 bubbles=texture(field,drifting+.115*tumble+.055*warp+.038*roil+.043*frothGrain).rgb;
+  // Torn, intermittent rims. In calm areas only isolated bubbles survive.
+  float film=(1.-smoothstep(.015,.135,bubbles.b))*smoothstep(-.14,.32,roil+.72*lace+.82*frothGrain);
+  film*=smoothstep(.10,.62,tint);
+  float fizz=1.-smoothstep(.018,.18,smallBubbles.b);
+  float pocket=1.-smoothstep(.07,.49,bubbles.g);
+  float streaks=n(churn*vec2(2.7,.46)+warp*.07);
+  float lip=exp(-pow(abs(world.y-9.56)*1.72,2.))+exp(-pow(abs(world.y-14.72)*2.03,2.));
+  float sheetFace=smoothstep(.10,.87,lip)*(1.-impact);
   // Rings and broken water around anything at the surface.
   float gap=length(world.xy-wake.xy);
   float stir=wake.w*exp(-gap*gap*3.4);
   float rings=wake.w*exp(-gap*1.5)*sin(27.*gap-8.5*time+4.*warp.x);
-  float fill=tint+.30*stir+.10*rings+.345*surge+.205*roil+.145*lace+.087*frothGrain;
-  float foam=smoothstep(.185,.776,fill);
-  float broken=smoothstep(.185,.408,roil+.21*lace+.35*surge);
-  float tail=smoothstep(9.8,11.05,world.y)*(1.-smoothstep(13.85,16.6,world.y));
-  foam+=broken*(.13+tail*.49)*(1.-foam);
-  float filaments=smoothstep(.18,.66,fill)*spindrift;
+  float body=tint+.24*stir+.08*rings+.25*surge+.13*roil+.08*lace+.11*frothGrain;
+  float tide=.127*(bubbles.r-.5)+.036*film+.035*fizz-.038*pocket;
+  float pool=1.-sheetFace;
+  float fill=body+pool*(tide+.15*impact+.12*boil)+sheetFace*.19*streaks;
+  // Dark seams open behind the rolling crest as clear water wells up.
+  float seams=smoothstep(.16,.51,-surge-.34*boil-.25*roil);
+  fill-=.19*seams*pool*(1.-impact)*core;
+  float foam=smoothstep(.27,.69,fill);
+  float fringe=smoothstep(.13,.43,fill)*(1.-smoothstep(.43,.68,fill));
+  float web=fringe*(.17*film+.16*fizz+.29*spindrift);
+  foam=mix(foam,1.,clamp(web,0.,1.));
   // Ripples pick up a broken reflection of the dark banks and cool sky.
-  float lip=exp(-pow(abs(world.y-9.56)*1.72,2.))+exp(-pow(abs(world.y-14.72)*2.03,2.));
   vec3 meanN=normalize(vec3(.19*surge,-2.35*lip,1.));
-  vec3 surface=normalize(mix(N,meanN,.64)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
+  vec3 surface=normalize(mix(N,meanN,.78)+vec3(.64*warp.x,.52*roil,.15*lace)+.16*rings*vec3((world.xy-wake.xy)/(gap+.05),0.));
   float fresnel=pow(1.-clamp(dot(surface,V),0.,1.),3.);
   vec2 ray=clamp(screen+vec2(.038*roil,.084+.054*surge)+surface.xy*.06,vec2(.002),vec2(.998));
   // Open water has nothing behind it in the bank layer. Carry the ray on up
@@ -92,15 +117,18 @@ void main(){
   vec3 trees=mirror.rgb;
   vec3 water=mix(vec3(.089,.084,.065),trees*vec3(.58,.66,.71),.65);
   water=mix(water,vec3(.79,.846,.93),clamp(.13+.81*fresnel+.25*warp.y+.23*lace,0.,1.));
-  vec3 tannin=vec3(.822,.763,.612);
-  vec3 froth=mix(tannin,vec3(.99,.993,.985),clamp(.67+surge*.65+roil*.47+.23*plunge,0.,1.));
+  // Cream light in aerated depths, cooler whites on broken films.
+  // Keep headroom for bright flecks, even at the base of the column.
+  float crown=smoothstep(.03,.43,roil+.59*surge+.52*boil+.38*frothGrain);
+  float grain=n(p*19.15+vec2(.11,.73)*time+warp);
+  float frothLight=.56+.25*impact+.25*crown+.14*tumble.y+.28*surge+.18*streaks;
+  vec3 froth=mix(vec3(.774,.738,.637),vec3(.994,.998,1.),clamp(frothLight,0.,1.));
+  float walls=.069*film+.081*fizz-.050*pocket+.088*(smallBubbles.g-.4);
+  froth+=mix(walls,.095*streaks,sheetFace)+.117*frothGrain+.065*grain+.047*lace;
+  froth+=.069*(surface.z-.78)+.21*boil*impact+.022*sheetFace+.047*crown*pool;
+  water+=.065*lace+.05*surge+.055*fresnel+.025*grain;
   rgb=mix(water,froth,foam);
-  rgb+=.083*lace+.051*surge+.086*filaments+.047*fresnel;
-  rgb*=.952+.047*max(0.,dot(surface,L))+.023*surface.z;
-  rgb+=.088*frothGrain+.035*n(p*19.15+vec2(.11,.73)*time+warp);
-  rgb+=foam*(.108*ridges-.023+.044*tumble.y);
-  rgb+=.085*plunge*core;
-  rgb+=.055*smoothstep(.36,.65,lace)*smoothstep(.16,.67,tint);
+  rgb+=.057*web+.075*smoothstep(.29,.55,lace)*smoothstep(.24,.66,tint);
   // The trout is drawn to its own target. Look it up through the refracting
   // surface and lose it with depth and beneath foam.
   vec2 look=clamp(screen+surface.xy*.012+vec2(warp.x,roil)*.007,vec2(.001),vec2(.999));
@@ -109,7 +137,7 @@ void main(){
   if(below<0.){look=screen;below=reach(texture(fishDepth,look).x)-here;}
   vec4 sunk=texture(fishTex,look);
   if(present>.5&&sunk.a>.5&&below>0.){
-   float seen=exp(-3.1*below)*(1.-.86*foam);
+   float seen=exp(-3.1*below)*(1.-.86*foam*(1.-.28*stir));
    vec3 brown=sunk.rgb*mix(vec3(1.),vec3(.70,.66,.46),clamp(below*2.6,0.,1.));
    rgb=mix(rgb,brown*(.90+.5*lace)+.34*fresnel*vec3(.79,.846,.93),seen);
    rgb+=(.30+.7*lace)*exp(-38.*below)*vec3(.80,.83,.85);
@@ -241,7 +269,7 @@ void main(){
   }
   rgb+=.09*n(uv*7.)+.052*key;
  }else{rgb=vec3(1.);}
- float shadowing=(type==0?.073:type==7?.04:.215)*(1.-sun);
+ float shadowing=(type==0||type==6?.073:type==7?.04:.215)*(1.-sun);
  rgb*=vec3(1.)-vec3(1.,.94,.78)*shadowing;
  float air=1.-exp(-.00067*max(0.,r-5.)*max(0.,r-5.));
  frag=vec4(mix(rgb,vec3(.797,.826,.869),air),1.);

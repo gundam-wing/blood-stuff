@@ -133,9 +133,11 @@ fn lensing(shot:Shot,w:f64,h:f64)->Lensing {
     let sp=s(v.pitch)
     // Leave room for the hands at full span on narrow screens.
     // Widen the lens without moving the camera back into the trees.
-    let narrow=1.0-ramp(w/h,0.48,0.86)
-    let spread=ramp(shot.story,21.8,24.6)*(1.0-ramp(shot.story,31.8,35.7))
-    let framing=1.0-narrow*spread*(0.272+0.038*ramp(shot.story,25.6,30.2))
+    let pose_time=shot.story+LEAD
+    let spread=ramp(pose_time,22.2,24.8)*(1.0-ramp(pose_time,31.8,35.7))
+    // Keep a consistent horizontal field of view across portrait ratios.
+    let room=(w/h*(1.18-0.12*ramp(pose_time,25.0,26.6)+0.20*ramp(pose_time,27.4,30.8))).min(1.0)
+    let framing=mix(1.0,room,spread)
     let f=framing*2.0*zoom(1.0,29.0)*shot.zoom.sqrt()*(0.43+w/h*0.47).max(0.84).min(1.15)
     let view:[f32;16]=[a.to_f32(),-b.to_f32(),0.0,0.0,(b*sp).to_f32(),(a*sp).to_f32(),cp.to_f32(),0.0,(b*cp).to_f32(),(a*cp).to_f32(),-sp.to_f32(),0.0,0.0,0.0,0.0,1.0]
     Lensing {eye:View {dist:v.dist/shot.zoom.sqrt(),..v}.eye(),view,sx:(f*h/w).to_f32(),sy:f.to_f32()}
@@ -179,7 +181,7 @@ fn Lensing.send(l:Lensing,mut g:web.GpuBuf) {
 }
 fn trout_attribs(mut g:web.GpuBuf) {
     let at:u32=0
-    let sizes=[3u32,2,3,3,3,4,3]
+    let sizes=[3u32,2,3,3,3,4,4]
     for i in 0u32..7u32 {
         g.bind_attrib(3,i,sizes[i.to_u64()],SKIN_STRIDE,at)
         at+=sizes[i.to_u64()]*4
@@ -231,7 +233,7 @@ fn Motion.spray(m:Motion,mut g:web.GpuBuf,p:Pose,l:Lensing,sec:f64,time:f64) {
         g.uniform_1f("power",q.power.to_f32())
         g.draw_arrays(web.GPU_TRIANGLES,0,DROPLETS*6)
     }
-    let wet=runoff(story_clock(sec))
+    let wet=m.runoff(sec)
     if wet>0.0 {
         g.uniform_4f("burst",p.focus.x.to_f32(),p.focus.y.to_f32(),p.focus.z.to_f32(),wet.to_f32())
         g.uniform_1f("power",-1.0)
