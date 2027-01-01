@@ -1,0 +1,41 @@
+namespace winter
+
+test "the offline splashes track the solved water crossings and bed contact" {
+    let m=simulate()
+    for i in 0..8 {assert (m.events[i].sec-SPLASH_CUES[i]).abs()<0.001}
+    let feet=m.events[3]
+    assert (feet.sec+m.impact.plant(feet.at.z)-BED_CUE).abs()<0.001
+}
+test "the vocal envelopes follow the jaw keys on the playback clock" {
+    let keys=[37.2f64,39.2,41.4,43.4]
+    for i in 0..4 {assert (story_clock(CRY_CUES[i])+LEAD-keys[i]).abs()<0.001}
+    assert (story_clock(GASP_CUES[0])+LEAD-21.4).abs()<0.001
+    assert (story_clock(GASP_CUES[1])+LEAD-25.6).abs()<0.001
+    assert (story_clock(GASP_CUES[3])+LEAD-27.0).abs()<0.001
+    assert BITE_CUES[3]==GAPE_DURATION
+}
+
+test "vocal aperture follows the animated hinge throughout each cry" {
+    let m=simulate()
+    for keys in [GASP_CUES,CRY_CUES] {
+        let peak=jaw_angle(story_clock(keys[1])+LEAD)
+        for i in 0..101 {
+            let t=keys[0]+(keys[3]-keys[0])*i.to_f64()/100.0
+            let p=m.perform(t,P3 {})
+            let angle=2.0*std.f64.acos(p.turn[0].back().times(p.turn[JAW]).w)
+            let rest=jaw_angle(story_clock(if t<keys[1] {keys[0]}else{keys[3]})+LEAD)
+            // The visual rig adds small involuntary tremors to the keyed jaw.
+            assert (mix(rest,peak,vocal_open(keys,t))-angle).abs()<0.035
+        }
+        assert vocal_open(keys,keys[0])==0.0 && vocal_open(keys,keys[3])==0.0
+        assert vocal_open(keys,keys[1])>0.999
+    }
+    for i in 0..57 {
+        let t=i.to_f64()*0.02
+        let p=m.perform(DURATION,P3 {})
+        let base=p.turn[JAW]
+        p.react(GAPE_DURATION-t)
+        let angle=2.0*std.f64.acos(base.back().times(p.turn[JAW]).w.min(1.0))
+        assert (0.89*vocal_open(BITE_CUES,t)-angle).abs()<0.00001
+    }
+}

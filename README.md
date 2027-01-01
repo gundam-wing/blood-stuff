@@ -27,9 +27,36 @@ The shell script embeds the GLSL in app/shaders.blood. Edit the files in shaders
 One zero-import WASM instance owns the app. A generic host in app/host.blood opens the Blood island and exports mount, event, notify, flush and close. The JavaScript runtime calls these exports and reads command batches from linear memory. No scene objects or camera calculations are implemented in JavaScript.
 
 - app/main.blood generates the gorge and vegetation. app/mesh.blood writes XYZ, material tag and tint as five float32 values per vertex and uint32 triangle indices. app/foliage.blood rasterizes 16 leaf variants and creates a wrapped noise field.
-- app/ui.blood owns the DOM view, two-finger tracking, camera, motion preference and animation scheduling. The leaf button focuses on the east bank. app/title.blood draws the two-line title in SVG. The scene opens directly in WebGL 2 with pause and replay controls.
+- app/ui.blood owns the DOM view, two-finger tracking, camera, motion preference and animation scheduling. The scene opens directly in WebGL 2 with pause and replay controls.
 - app/render.blood uploads buffers in 2 MiB chunks and records shadow, forest, water and post-processing passes. The cached forest color and depth are reused between camera changes. The water is procedurally animated. Geometry generation runs in WASM on the browser main thread during startup.
-- HTML provides the static shell and CSS. GLSL runs on the GPU. The only scripts loaded are the two browser adapters.
+- HTML provides the static shell and CSS. GLSL runs on the GPU. The two framework adapters handle graphics and input. site/sound.js connects the Blood transport to Web Audio.
+
+### Sound
+
+Enable **Sound** beside Play, then press the fish to replay the sequence from the beginning. The speaker starts muted. Pausing or scrubbing silences the mix. Press Play after seeking. Reset returns to the unaltered river. The final pose holds an eerie loop until you pause, reset or replay.
+
+The stereo mix renders offline with [blood-sound](https://github.com/anomalyco/blood-sound/tree/c9f7bd96ef55c3e8da36bf093099c1ed94ca916d). The waterfall has a low, shared roar. The source for the splashes in sound/water.wav is an original Sound-generated foley recording. The renderer cuts it into separate slaps, sprays and droplets, with a reversed wash just before the breach. Each bank adds a separate wash of spray and short pockets of foam. The pockets resonate at different fixed frequencies to avoid a rising whistle. Each waterfall has separate sounds for the tail clearing the lip and the fish hitting the pool below. A short splash marks the middle jump at 3.682 s and a heavier one marks reentry at 4.322 s. The current slows to roughly a third of its speed before the final breach at 7.006 s. The ankles enter the water at 8.234 s and the feet hit the bed at 8.303 s.
+
+At **5.56 s** a continuous Shepard–Risset tone starts rising against the slowing water. Six sine waves glide upward an octave apart. A fixed window centered at 272 Hz fades each wave out at the top and back in at the bottom. The rise accelerates through 3.4 octaves, then slows over the landing to one octave every two seconds. It dips under the gasp and scream as the jaw opens and continues throughout the final pose. Each oscillator resets at its silent edge so the pitch, phase and stereo position repeat every 12 seconds. The tone is added after the river crossfade to keep its level steady across the loop.
+
+At the breach, sound/rift.blood stretches two seconds of the current into 32 seconds with two phase vocoder passes. As the fish hangs in the air, one copy almost freezes while another runs backward. Three sawtooth oscillators surge as the shoulders open. Two beat against each other and the third wavers across a tritone. The bass cuts out just before the feet hit the water, then returns as a lower aftershock. Moving resonances and saturated echoes linger beyond the landing. The splashes enter the mix separately so they stay on the simulation clock. The water contacts and the voice feed the same dark stereo reverb. Its first reflections trail the direct sound by about 60 ms. The current pulls back just before the long cry while the Shepard tone continues.
+
+The first gasp opens at 6.947 s, crests around 8.75 s and hints at “why.” At **20.34 s** the mouth opens again. In sound/voice.blood, the speech synthesizer draws out the word across three phonemes. A copy shifted down eight semitones sits behind the wet throat sounds. A second copy rises 10.6 semitones with a narrow boost near 2.75 kHz. It breaks through twice around the open jaw between 22.34 and 24.54 s, with a catch in the middle that exposes the lower throat. A lower growl starts before the consonant and continues into the exhale. Its irregular pulses excite the chest and throat. On the final pose, **tap the mouth** to cycle through a bark, a deeper snarl and a higher wail. Each lasts 1.12 s and works while paused.
+
+The skeleton and audio renderer share the jaw curve, the mouth tap and the playback clock in app/cues.blood and app/curve.blood. The opening controls the vocal tract, chest growl and layered vowel. The render checks that the loudest 60 ms of each vocal lands at or above 90% jaw travel. The pose tests also measure the angle of the animated jaw relative to the skull. The tests compare the eight water cues and the bed impact against the simulated contacts within one millisecond. If the swim or the jaw keys change, update these cues and render the audio again.
+
+The sound design draws on [Blumstein et al. on nonlinear sound in film](https://doi.org/10.1098/rsbl.2010.0333), [Arnal et al. on the acoustic roughness of screams](https://doi.org/10.1016/j.cub.2015.06.043) and [the role of bubbles in water drop sounds](https://doi.org/10.1038/s41598-018-27913-0).
+
+Blood publishes the playback time or transport state through `#controls[data-audio]`. A separate `data-gape` clock drives the mouth tap. The browser preloads the three short reactions when sound is enabled, fetches the longer tracks on demand and fades between positions. Small clock corrections ease in over 100 ms to keep frame jitter out of the pitch. The 42 s scene master loops from 42 back to 30 s, after the timeline reaches its last pose. The 24 s reset master loops back to 4 s. Keep the loop points in site/sound.js in sync with sound/ravine.blood.
+
+#### Rebuilding the audio
+
+The MP3s are included. To change the synthesis, use Blood **0.0.30**, Clang 19 and FFmpeg with libmp3lame. Keep the scene compiler at 0.0.25. From the project root run
+
+    git clone https://github.com/anomalyco/blood-sound.git ../blood-sound
+    BLOOD_TOOLCHAIN=0.0.30 ./sound/render.sh
+
+If you already have the repository, skip the clone and set BLOOD_SOUND_DIR to its path. The script extracts the pinned revision into a temporary workspace, checks and builds the synthesis code in sound/, writes 48 kHz WAV masters to target/ and updates all five MP3s in site/. The scene build is independent.
 
 ### Framework provenance
 
@@ -80,7 +107,7 @@ Watch the hands from **10.1 to 14.1 seconds**. The left fingertips enter first. 
 
 The camera moves for most of the sequence, so the forest is redrawn on those frames. The moving swim shot uses a limit of 825,000 pixels, increasing to 1.5 million during the dive for the close shots. The camera leads the launch and follows the descent. The lamp tracks the airborne torso, and the lens widens on narrow screens while the arms unfold.
 
-Drag the timeline to pause at any point in the 29.14-second sequence. Orbit or zoom while paused, then press Play to continue. With the slider focused, the arrow keys move 0.01 seconds at a time and Home or End jumps to either end. The slider uses playback seconds, with the standing idle loop at the right edge. Blood restores the pose, river phase, spray and lighting on each seek. The timeline hides in the leaf and ice views.
+Drag the timeline to pause at any point in the 29.14-second sequence. Orbit or zoom while paused, then press Play to continue. With the slider focused, the arrow keys move 0.01 seconds at a time and Home or End jumps to either end. The slider uses playback seconds, with the standing idle loop at the right edge. Blood restores the pose, river phase, spray and lighting on each seek.
 
 After the final head tilt settles, tap or click the mouth to make the jaw open and close once. This also works when playback is paused at the end. Dragging and pinching still control the camera. The hit test projects the curved line of the teeth through the same camera as the mesh. The response moves only the jaw bone and the geometry bound to it.
 
@@ -104,8 +131,6 @@ app/woodland.blood plants trees on both banks. Each trunk samples the bank edge 
 app/mesh.blood carries a local frame along each limb. For wood, the two material floats also store the outward normal, ring angle, initial radius and distance along the branch. shaders/scene.vert unpacks them and shaders/scene.frag uses them to wrap grain around each limb. Bark develops deeper fissures and more lichen on larger trunks. This uses the same 20 bytes per vertex as the other scenery.
 
 ### Frozen ledges and current
-
-Tap the snowflake to look along the left overhang. Tap it again to return to the photograph's viewpoint. Drag and pinch also work in the ice view. The leaf icon opens the forest-floor view.
 
 The old cliff used repeated nine-sided solids and left little room for an undercut. In app/shale.blood each bank now follows 21 beds sampled along the gorge. Shared cross sections locate the fractured rim, thin detached sheets and six clusters of drip ice. The shader uses each icicle's radial direction and height to approximate transmission, highlights and fluting against the cached bank color.
 

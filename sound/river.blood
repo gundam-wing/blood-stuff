@@ -1,0 +1,73 @@
+namespace sounds_examples.ravine
+
+/// Short, overlapping pockets of foam break up against the stones.
+/// Excite a different fixed, damped cavity with each burst of turbulence.
+/// Deeper pockets last longer. Neither the noise nor the cavity sweeps up.
+priv fn eddies(mut stream: sounds.AudioBuffer, initial: u64, bank: f32) {
+    let seed = initial
+    let rate = sounds.SampleRate.studio()
+    let start: u64 = 0
+    while start < stream.frames() {
+        let size = sounds.rng_u01(mut seed)
+        let freq = 255.0 + 1250.0 * size * size
+        let length = rate.frames_ms(24.0 + 70.0 * (1.0 - size) + 33.0 * sounds.rng_u01(mut seed))
+        let pan = bank * (0.28 + 0.58 * sounds.rng_u01(mut seed))
+        let force = 0.12 + 0.56 * sounds.rng_u01(mut seed)
+        let pocket = sounds.RateSvf.new()
+        pocket.set(rate, freq, 3.2 + 4.5 * sounds.rng_u01(mut seed))
+        let count = std.num.min(length, stream.frames() - start)
+        for i in 0..count {
+            let u = i.to_f32() / length.to_f32()
+            let attack = sounds.smoothstep_f32(0.0, 0.065, u)
+            let decay = (1.0 - u) * (1.0 - u)
+            let spray = pocket.step_bp(sounds.rng_bipolar(mut seed)) * force * attack * decay
+            let j = 2 * (start + i)
+            stream.samples[j] += spray * (1.0 - pan)
+            stream.samples[j + 1] += spray * (1.0 + pan)
+        }
+        let gap = sounds.rng_u01(mut seed)
+        start += rate.frames_ms(4.0 + 78.0 * gap * gap * gap)
+    }
+}
+
+/// The fall is common to both ears. Each bank has independent, faster
+/// changes in pressure and spray so the hiss never swells in lockstep.
+pub fn river() -> sounds.AudioBuffer {
+    let rate = sounds.SampleRate.studio()
+    let frames = rate.frames(24.0)
+    let out = sounds.AudioBuffer.silent(sounds.SR, frames)
+    let seed: u64 = 1739
+    let plunge = sounds.RateBiquad.bandpass(rate, 191.0, 0.76)
+    let wash = sounds.RateBiquad.bandpass(rate, 605.0, 0.81)
+    let swell = sounds.RatePole.new()
+    swell.set_lp(rate, 0.84)
+    for i in 0..frames {
+        let depth = 1.0 + 0.23 * (44.0 * swell.step_lp(sounds.rng_bipolar(mut seed))).tanh()
+        let body = plunge.step(sounds.rng_bipolar(mut seed)) * 1.42
+        let pool = wash.step(sounds.rng_bipolar(mut seed)) * 0.63
+        let fall = (body + pool) * depth
+        out.samples[2 * i] = fall
+        out.samples[2 * i + 1] = fall
+    }
+    eddies(mut out, 7187, -1.0)
+    eddies(mut out, 90461, 1.0)
+    for ear in 0..2 {
+        let bank = sounds.RateBiquad.bandpass(rate, 483.0 + 113.0 * ear.to_f32(), 0.96)
+        let mist = sounds.RateBiquad.bandpass(rate, 2180.0, 0.66)
+        let air = sounds.RateBiquad.lowpass(rate, 4750.0, 0.68)
+        let cut = sounds.RateBiquad.highpass(rate, 69.0, 0.67)
+        let roll = sounds.RatePole.new()
+        let fizz = sounds.RatePole.new()
+        roll.set_lp(rate, 2.6)
+        fizz.set_lp(rate, 22.0)
+        for i in 0..frames {
+            let j = 2 * i + ear
+            let surge = (51.0 * roll.step_lp(sounds.rng_bipolar(mut seed))).tanh()
+            let foam = (20.0 * fizz.step_lp(sounds.rng_bipolar(mut seed))).tanh()
+            let current = bank.step(sounds.rng_bipolar(mut seed)) * (0.66 + 0.32 * surge)
+            let spray = mist.step(sounds.rng_bipolar(mut seed)) * (0.26 + 0.095 * surge + 0.085 * foam)
+            out.samples[j] = air.step(cut.step(out.samples[j] + current + spray))
+        }
+    }
+    sounds.normalize_sfx_peak_rms(out, -20.0, -3.0)
+}

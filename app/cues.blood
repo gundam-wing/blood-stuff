@@ -1,0 +1,49 @@
+namespace winter
+
+// Playback seconds shared with the offline sound render, in Motion.events order.
+pub const SPLASH_CUES:[f64;8]=[3.012825,5.493566,7.005602,8.233834,3.682275,4.322427,2.582151,4.722466]
+pub const BED_CUE:f64=8.303344
+// Seconds at onset, fully open, release and closed, following Pose.skull.
+pub const GASP_CUES:[f64;4]=[6.94678,8.74849,8.74849,10.14]
+pub const CRY_CUES:[f64;4]=[20.34,22.34,24.54,26.54]
+const GAPE_DURATION:f64=1.12
+pub const BITE_CUES:[f64;4]=[0.0,0.32,0.50,GAPE_DURATION]
+
+// Bring the first visible torso and shoulder keys to the breach. The
+// vertex shader starts exposing each new shape at 1/7 of its growth.
+const LEAD:f64=4.6
+const LEAP:f64=17.0
+
+// Retiming controls the camera, lighting and transformation. All physical
+// movement and water contact use unscaled playback seconds.
+const BREACH_SECONDS:f64=7.04
+// Speed through the first stretch, easing back to 1:1 for the crouch.
+const RUN_GAIN:f64=12.26
+fn story_clock(elapsed:f64)->f64 {
+    if elapsed>=9.21 {return elapsed+RUN_GAIN}
+    curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.35,7.66,7.97,8.28,8.59,8.90,9.21,10.21],
+          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,17.80,18.70,19.57,20.29,20.81,21.16,21.47,22.47],elapsed)
+}
+
+// These curves drive both the jaw bone and the offline vocal tract.
+fn jaw_angle(face_time:f64)->f64 {
+    curve([19.6f64,21.4,22.7,24.0,25.6,27.0,28.4,31.0,34.0,37.2,39.2,41.4,43.4,46.0],
+          [0.10f64,0.28,0.50,0.62,0.86,0.40,0.48,0.24,0.08,0.10,1.02,0.96,0.15,0.13],face_time)
+}
+fn tap_open(t:f64)->f64 {
+    let a=((t-BITE_CUES[0])/(BITE_CUES[1]-BITE_CUES[0])).min(1.0).max(0.0)
+    let b=((t-BITE_CUES[2])/(BITE_CUES[3]-BITE_CUES[2])).min(1.0).max(0.0)
+    a*a*(3.0-2.0*a)*(1.0-b*b*(3.0-2.0*b))
+}
+
+// Measure the excursion above the resting gape. The fish gasps with
+// its mouth already partly open and draws back to a different rest.
+fn vocal_open(keys:[f64;4],sec:f64)->f64 {
+    if sec<=keys[0] || sec>=keys[3] {return 0.0}
+    if keys[0]==BITE_CUES[0] {return tap_open(sec)}
+    let angle=jaw_angle(story_clock(sec)+LEAD)
+    let peak=jaw_angle(story_clock(keys[1])+LEAD)
+    let rest=if sec<keys[1] {jaw_angle(story_clock(keys[0])+LEAD)}
+             else {jaw_angle(story_clock(keys[3])+LEAD)}
+    ((angle-rest)/(peak-rest)).max(0.0).min(1.0)
+}

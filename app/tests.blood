@@ -642,9 +642,20 @@ test "only a single tap on the finished grin triggers one open and close cycle" 
     let _=on(mut st,.Down,web.Event.text(9,lip),mut cmds)
     let _=on(mut st,.Up,web.Event.text(11,up),mut cmds)
     assert st.gape_left==GAPE_DURATION && st.pending
-    for i in 1..17 {
-        let _=notify(mut st,1,1,"${1200+80*i},0,2,558,918,0",mut cmds)
+    assert st.gape_audio()=="off"
+    assert on(mut st,.Sound,web.Event.empty(),mut cmds)
+    assert st.audio()=="paused"
+    assert notify(mut st,1,1,"42000,0,2,558,918,0",mut cmds)
+    assert st.gape_audio()=="0.00"
+    assert notify(mut st,1,1,"42050,0,2,558,918,0",mut cmds)
+    assert st.gape_audio()=="0.05"
+    st.lost=true
+    assert st.gape_audio()=="off"
+    st.lost=false
+    for i in 1..15 {
+        assert notify(mut st,1,1,"${42050+80*i},0,2,558,918,0",mut cmds)
     }
+    assert st.gape_audio()=="off"
     assert st.gape_left==0.0 && st.story==53.22 && !st.pending
 }
 
@@ -692,6 +703,35 @@ test "spray launches from both pools below the warped waterfall toes" {
     }
     assert counts[0]>counts[1] && counts[1]>300
     assert counts[0]+counts[1]<5000
+}
+
+test "sound follows playback seconds even with a hidden timeline" {
+    let st=State {renderer:Renderer.new()}
+    let cmds=web.Cmds.new<Msg>()
+    assert st.audio()=="off"
+    assert on(mut st,.Sound,web.Event.empty(),mut cmds)
+    assert st.audio()=="paused"
+    st.ready=true
+    st.renderer.stage=6
+    assert st.audio()=="river"
+    let _=on(mut st,.Trout,web.Event.empty(),mut cmds)
+    assert st.audio()=="0.00"
+    st.seek(7.73)
+    assert st.audio()=="paused"
+    let _=on(mut st,.Play,web.Event.empty(),mut cmds)
+    assert st.audio()=="7.73"
+    let _=on(mut st,.Ice,web.Event.empty(),mut cmds)
+    assert notify(mut st,1,1,"50,0,2,390,844,0",mut cmds)
+    assert st.audio()=="7.78"
+    let _=on(mut st,.Detail,web.Event.empty(),mut cmds)
+    assert st.audio()=="paused"
+    let _=on(mut st,.Detail,web.Event.empty(),mut cmds)
+    st.elapsed=DURATION+1.0
+    assert st.audio()==time_label(DURATION)
+    let _=on(mut st,.Reset,web.Event.empty(),mut cmds)
+    assert st.audio()=="river"
+    assert on(mut st,.Sound,web.Event.empty(),mut cmds)
+    assert st.audio()=="off" && st.animated
 }
 
 test "scrubbing restores the selected instant and resumes from the same camera" {
