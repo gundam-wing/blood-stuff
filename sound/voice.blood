@@ -1,0 +1,194 @@
+namespace sounds_examples.ravine
+
+/// A pitched shriek and a much longer, waterlogged throat share one jaw.
+/// The two glottises break into different subharmonics as the lips close.
+priv fn throat_cry(keys: [f64; 4], pitch: f32, seed: u64) -> sounds.AudioBuffer {
+    let rate = sounds.SampleRate.studio()
+    let frames = rate.frames(keys[3] - keys[0])
+    let out = sounds.AudioBuffer.silent(sounds.SR, frames)
+    let high = sounds.Glottis.new()
+    let low = sounds.Glottis.new()
+    let mouth = sounds.VocalTract.new()
+    let throat = sounds.VocalTract.new()
+    high.prepare(rate, seed)
+    low.prepare(rate, seed + 1)
+    mouth.prepare(rate, seed + 2)
+    throat.prepare(rate, seed + 3)
+    mouth.snap_pose(sounds.vowel_pose(.Uh))
+    throat.snap_pose(sounds.vowel_pose(.Aw))
+    let hp = sounds.RateBiquad.highpass(rate, 74.0, 0.7)
+    let lp = sounds.RateBiquad.lowpass(rate, 6200.0, 0.66)
+    let wet = sounds.render_liquid(sounds.LiquidSpec {
+        preset: .Bubbles, dur_s: frames.to_f32() / sounds.SR_F32, size: 0.87,
+        viscosity: 0.38, seed: seed + 4
+    }, rate)
+    let foam = sounds.normalize_sfx_peak_rms(wet, -18.0, -3.5)
+    let pressure = sounds.RatePole.new()
+    pressure.set_lp(rate, 11.0)
+    let wind = sounds.RateBiquad.bandpass(rate, 1260.0, 0.67)
+    let noise = seed + 21
+    for i in 0..frames {
+        let t = i.to_f32() / sounds.SR_F32
+        let now = keys[0] + i.to_f64() / sounds.SR_F64
+        let jaw = vocal_open(keys, now).to_f32()
+        let close = if now > keys[2] { 1.0 - jaw } else { 0.0f32 }
+        // Aperiodic airflow keeps the throat from fluttering at a fixed rate.
+        let hiss = sounds.rng_bipolar(mut noise)
+        let fold = 0.5 + 0.5 * (53.0 * pressure.step_lp(hiss)).tanh()
+        let crack = (0.5 + 0.5 * (9.3 * t + 1.7 * (4.8 * t).sin()).sin()) * jaw
+        let strain = jaw * (1.0 - 0.12 * crack)
+        if i % 48 == 0 {
+            let face = sounds.lerp_tract_pose(sounds.vowel_pose(.Uh), sounds.vowel_pose(.Ae), strain)
+            face.jaw = 0.56 * jaw
+            face.tract_scale = 1.25 - 0.16 * strain
+            mouth.set_pose(face)
+            let guttural = sounds.lerp_tract_pose(sounds.vowel_pose(.Oo), sounds.vowel_pose(.Ah), jaw)
+            guttural.tract_scale = 1.42
+            guttural.c1 = sounds.Constriction { index: 11.0, diameter: 0.18 + 0.99 * fold, amount: 0.92 }
+            throat.set_pose(guttural)
+        }
+        let (squeal, air) = high.step(sounds.GlottisParams {
+            f0_hz: pitch * (122.0 + 275.0 * strain + 41.0 * (fold - 0.5)),
+            tenseness: 0.48 + 0.39 * strain, subharmonic: 0.32 + 0.54 * crack,
+            jitter: 0.049, shimmer: 0.18, aspiration: 0.79, glide_ms: 8.0
+        })
+        let (growl, breath) = low.step(sounds.GlottisParams {
+            f0_hz: 73.0 + 53.0 * jaw + 21.0 * fold, tenseness: 0.76, subharmonic: 0.9,
+            jitter: 0.065, shimmer: 0.22, aspiration: 0.44, glide_ms: 5.0
+        })
+        let liquid = foam.samples[2 * i]
+        let raw = mouth.step(squeal, air) * strain * (0.57 + 0.29 * fold)
+        let rasp = throat.step(growl + 0.5 * liquid, breath) * (0.45 + fold)
+        let choke = (0.6 + 2.0 * close) * (rasp + 0.14 * liquid)
+        let friction = wind.step(hiss) * (0.075 + 0.16 * fold) * (0.3 + strain + close)
+        let voice = lp.step(hp.step((raw + choke + friction).tanh())) * jaw.sqrt()
+        for ear in 0..2 {
+            let delay = 3341 + ear * 1872
+            let echo = if i >= delay { out.samples[2 * (i - delay) + 1 - ear] } else { 0.0f32 }
+            out.samples[2 * i + ear] = (voice + 0.25 * echo) * (1.0 - close * close)
+        }
+    }
+    out
+}
+
+// Start rounding the lips early, leaving room for the consonant even on a tap.
+priv const W_ONSET: f64 = 0.19
+
+/// Draw out /waɪ/ on the jaw clock. Hold the open vowel through the
+/// widest part of the scream, then narrow to /ɪ/ as the teeth close.
+priv fn plea(keys: [f64; 4], pitch: f32, seed: u64) -> sounds.AudioBuffer {
+    let attack = ((keys[1] - keys[0]) * 1000.0).to_f32()
+    let hold = ((keys[2] - keys[1]) * 1000.0).to_f32()
+    let release = ((keys[3] - keys[2]) * 1000.0).to_f32()
+    let w = sounds.clamp_f32(attack * 0.27, 115.0, 285.0)
+    let vowel = (1.0 - W_ONSET.to_f32()) * attack - w + 0.78 * hold
+    let end = 0.22 * hold + 0.78 * release
+    let phones = [
+        sounds.PhonemeEvent { phoneme: .W, dur_ms: w, pitch_st: -7.0, pitch_end_st: -2.0, gain: 1.45 },
+        sounds.PhonemeEvent { phoneme: .AA, dur_ms: vowel, pitch_st: -2.0, pitch_end_st: 1.5, stress: 2 },
+        sounds.PhonemeEvent { phoneme: .AY, dur_ms: end, pitch_st: 1.5, pitch_end_st: -8.0, stress: 1 }
+    ]
+    sounds.speak_phonemes(phones, sounds.TalkSpec {
+        base_hz: 233.0 * pitch, tenseness: 0.94, voiced: 0.92, subharmonic: 0.27,
+        vibrato: 0.11, wobble: 0.17, clarity: 0.82, seed: seed
+    }, sounds.SampleRate.studio())
+}
+
+/// The chest starts pushing before the lips form the W. Irregular false-fold
+/// closures break up the airflow, leaving a second, lower rasp on the exhale.
+priv fn chest_growl(keys: [f64; 4], seed: u64) -> sounds.AudioBuffer {
+    let rate = sounds.SampleRate.studio()
+    let chest = sounds.AudioBuffer.silent(sounds.SR, rate.frames(keys[3] - keys[0]))
+    let folds = sounds.Glottis.new()
+    folds.prepare(rate, seed)
+    folds.set_drift(0.07)
+    let body = sounds.RateBiquad.lowpass(rate, 195.0, 0.76)
+    let rumble_cut = sounds.RateBiquad.highpass(rate, 43.0, 0.72)
+    let pharynx = sounds.RateSvf.new()
+    let snort = sounds.RateSvf.new()
+    let end = (keys[3] - keys[0]).to_f32()
+    // A short bark on a tap, a rising cough on the breach, then a sustained roar.
+    let root = if end < 2.0 { 97.0f32 } else if end < 4.0 { 75.0f32 } else { 63.0f32 }
+    let phase = 0.0f32
+    for i in 0..chest.frames() {
+        let t = i.to_f32() / sounds.SR_F32
+        let now = keys[0] + i.to_f64() / sounds.SR_F64
+        let jaw = vocal_open(keys, now).to_f32()
+        let close = if now > keys[2] { 1.0 - jaw } else { 0.0f32 }
+        let open = jaw + close
+        let heave = 0.5 + 0.5 * (7.6 * t + 1.3 * (2.9 * t + end).sin()).sin()
+        let pressure = 0.55 + 0.45 * heave
+        let hz = root + 33.0 * open - 42.0 * close + 13.0 * heave
+        phase += (21.0 + 0.95 * hz + 32.0 * (24.0 * t + heave).sin()) / sounds.SR_F32
+        let choke = sounds.smoothstep_f32(-0.52, 0.65, phase.sin())
+        let (pulse, _) = folds.step(sounds.GlottisParams {
+            f0_hz: hz, tenseness: 0.74 + 0.18 * choke, subharmonic: 0.97,
+            jitter: 0.077, shimmer: 0.24, aspiration: 0.29 + 0.7 * close, glide_ms: 17.0
+        })
+        // Moving formants keep the rattle audible above the subharmonic.
+        if i % 48 == 0 {
+            pharynx.set(rate, 205.0 + 145.0 * open + 58.0 * heave - 126.0 * close, 3.7)
+            snort.set(rate, 570.0 + 245.0 * pressure + 127.0 * choke, 4.2)
+        }
+        let grit = (pulse * (1.6 + 3.4 * choke)).tanh()
+        let growl = body.step(pulse) + 0.27 * pharynx.step_bp(grit) + 0.13 * snort.step_bp(grit)
+        let push = jaw.sqrt() * (0.62 + 0.72 * jaw * pressure + 0.38 * close)
+        let y = rumble_cut.step(growl * (0.29 + 0.71 * choke)) * push
+        chest.samples[2 * i] = y
+        chest.samples[2 * i + 1] = y
+    }
+    sounds.normalize_sfx_peak_rms(chest, -18.0, -4.0)
+}
+
+pub fn scream(keys: [f64; 4], pitch: f32, seed: u64, chest_gain: f32 = 1.0) -> sounds.AudioBuffer {
+    let rate = sounds.SampleRate.studio()
+    let throat = throat_cry(keys, pitch, seed)
+    let out = sounds.normalize_sfx_peak_rms(throat, -18.0, -4.5)
+    let chest = chest_growl(keys, seed + 6)
+    for i in 0..out.samples.len() { out.samples[i] += chest_gain * chest.samples[i] }
+    let dry = plea(keys, pitch, seed + 5)
+    // Both copies retain the consonant timing. The deep voice is always
+    // in front. The much thinner double comes through at peak extension.
+    let down = sounds.pitch_shift(dry, sounds.PitchShiftSpec {
+        semitones: -8.0, formant_shift_st: -3.5, mode: .Wsola
+    })
+    let up = sounds.pitch_shift_pv(dry, sounds.PitchShiftSpec { semitones: 10.6 })
+    let low = sounds.normalize_sfx_peak_rms(down, -17.0, -4.0)
+    let high = sounds.normalize_sfx_peak_rms(up, -23.0, -6.0)
+    let middle = sounds.normalize_sfx_peak_rms(dry, -24.0, -8.0)
+    let presence = sounds.RateBiquad.peak(rate, 2750.0, 2.2, 3.0)
+    let cut = sounds.RateBiquad.highpass(rate, 1300.0, 0.7)
+    let start = rate.frames(W_ONSET * (keys[1] - keys[0]) - 0.025)
+    let n = std.num.min(dry.frames(), out.frames() - start)
+    for i in 0..n {
+        let t = keys[0] + (start + i).to_f64() / sounds.SR_F64
+        let jaw = vocal_open(keys, t).to_f32()
+        let peak = jaw * jaw
+        let edge = sounds.smoothstep_f32(0.0, 1200.0, i.to_f32()) * sounds.smoothstep_f32(0.0, 3600.0, (n - i).to_f32())
+        let lower = (1.8 * low.samples[2 * i]).tanh() * 0.69 + 0.58 * middle.samples[2 * i]
+        let shriek = presence.step(cut.step(high.samples[2 * i]))
+        // Let the vowel break apart before the throat gives out.
+        // Two short flashes of the high double leave the rasp exposed.
+        let u = ((t - keys[1]) / (keys[3] - keys[1])).to_f32()
+        let tear = sounds.smoothstep_f32(-0.07, 0.04, u) * (1.0 - sounds.smoothstep_f32(0.10, 0.21, u))
+        let rally = sounds.smoothstep_f32(0.23, 0.30, u) * (1.0 - sounds.smoothstep_f32(0.35, 0.43, u))
+        let crack = 0.72 + 0.28 * (i.to_f32() * 0.0051).sin()
+        let plea_gain = 1.02 - 0.46 * sounds.smoothstep_f32(-0.10, 0.14, u) + 0.28 * rally
+        let voice = edge * (lower * plea_gain + (0.16 + 0.62 * tear + 0.37 * rally) * shriek * peak * crack)
+        for ear in 0..2 {
+            let j = 2 * (start + i) + ear
+            out.samples[j] += voice
+        }
+    }
+    // Let the bass speak through pursed lips, but keep the loudest
+    // part of every layer inside the same opening as the animated teeth.
+    for i in 0..out.frames() {
+        let jaw = vocal_open(keys, keys[0] + i.to_f64() / sounds.SR_F64).to_f32()
+        let u = ((keys[0] + i.to_f64() / sounds.SR_F64 - keys[1]) / (keys[3] - keys[1])).to_f32()
+        let break_up = sounds.smoothstep_f32(0.12, 0.17, u) * (1.0 - sounds.smoothstep_f32(0.18, 0.26, u))
+        let gain = jaw.sqrt() * (0.37 + 0.63 * jaw) * (1.0 - 0.61 * break_up)
+        out.samples[2 * i] *= gain
+        out.samples[2 * i + 1] *= gain
+    }
+    out
+}

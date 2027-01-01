@@ -1,0 +1,278 @@
+/// Winter Ravine. All cues use playback seconds, not the retimed skeleton clock.
+namespace sounds_examples.ravine
+
+priv const RATE: u64 = 48000
+priv const IDLE_SECONDS: u64 = 12
+priv const TURN: f64 = 6.283185307179586
+
+/// Read both the current and the contact sounds at fractional speed.
+priv fn sample(buf: sounds.AudioBuffer, pos: f64, ear: u64) -> f32 {
+    let frame = pos.to_u64()
+    let j = frame * 2 + ear
+    sounds.lerp_f32(buf.samples[j], buf.samples[j + 2], (pos - frame.to_f64()).to_f32())
+}
+
+priv fn contact(mut dst: sounds.AudioBuffer, src: sounds.AudioBuffer, at: f64, speed: f64, level: f32) {
+    let clip = sounds.normalize_sfx_peak_rms(src, level, -5.0)
+    let start = sounds.SampleRate.studio().frames(at)
+    let n = ((clip.frames() - 1).to_f64() / speed).to_u64()
+    for i in 0..n {
+        let edge = sounds.smoothstep_f32(0.0, 900.0, (n - i).to_f32())
+        for ear in 0..2 {
+            dst.samples[2 * (start + i) + ear] += sample(clip, i.to_f64() * speed, ear) * edge
+        }
+    }
+}
+
+/// Different cuts of the splash plate supply the slap, displaced sheet
+/// and scattered drops. Negative speed pulls the spray back into the pool.
+priv fn spray(mut dst: sounds.AudioBuffer, plate: sounds.AudioBuffer, at: f64,
+              from_sec: f64, span: f64, speed: f64, gain: f32, pan: f32) {
+    let rate = sounds.SampleRate.studio()
+    let start = rate.frames(at)
+    let frames = rate.frames(span / speed.abs())
+    for ear in 0..2 {
+        let side = if ear == 0 { -1.0f32 } else { 1.0f32 }
+        let air = sounds.RateBiquad.high_shelf(rate, 3600.0, 0.7, -4.0)
+        let level = gain * (1.0 + side * pan)
+        for i in 0..frames {
+            let pos = from_sec * sounds.SR_F64 + i.to_f64() * speed
+            let fade = sounds.smoothstep_f32(0.0, 144.0, i.to_f32())
+                * sounds.smoothstep_f32(0.0, 4120.0, (frames - i).to_f32())
+            dst.samples[2 * (start + i) + ear] += air.step(sample(plate, pos, ear)) * level * fade
+        }
+    }
+}
+
+priv fn crossings(mut dst: sounds.AudioBuffer, plate: sounds.AudioBuffer) {
+    // Cut different portions of each throw for the lip and the pool.
+    spray(mut dst, plate, SPLASH_CUES[6], 5.787, 0.18, 1.16, 1.36, -0.26)
+    spray(mut dst, plate, SPLASH_CUES[0], 0.465, 0.78, 1.23, 1.22, -0.12)
+    spray(mut dst, plate, SPLASH_CUES[4], 6.008, 0.47, 1.08, 1.43, -0.12)
+    spray(mut dst, plate, SPLASH_CUES[5], 0.498, 1.05, 0.94, 1.51, 0.08)
+    spray(mut dst, plate, SPLASH_CUES[7], 5.828, 0.16, 0.86, 1.55, 0.22)
+    spray(mut dst, plate, SPLASH_CUES[1], 6.074, 0.87, 0.81, 1.83, 0.12)
+    // A backwash inhales before the breach, then breaks off abruptly.
+    spray(mut dst, plate, 6.01, 1.22, 0.71, -0.76, 1.18, -0.14)
+    spray(mut dst, plate, SPLASH_CUES[2], 0.39, 0.77, 0.70, 1.3, 0.0)
+    spray(mut dst, plate, 7.39, 5.786, 0.17, 0.43, 1.42, -0.45)
+    spray(mut dst, plate, 7.68, 6.01, 0.31, 0.36, 1.04, 0.45)
+    spray(mut dst, plate, SPLASH_CUES[3], 0.492, 1.43, 0.68, 2.36, 0.0)
+    spray(mut dst, plate, SPLASH_CUES[3], 5.79, 0.74, 1.11, 1.1, 0.21)
+    let bed = sounds.render_impact(sounds.ImpactSpec {
+        preset: .HeavyThud, size: 0.92, hardness: 0.25, seed: 83
+    }, sounds.SampleRate.studio())
+    contact(mut dst, bed, BED_CUE, 0.81, -19.0)
+    // Fingers and wrists throw smaller arcs. Let the falling drops
+    // separate into isolated ticks as the creature stands.
+    spray(mut dst, plate, 8.50, 6.27, 1.25, 0.85, 0.99, -0.25)
+    spray(mut dst, plate, 10.10, 0.17, 0.33, 0.64, 0.87, -0.34)
+    spray(mut dst, plate, 10.55, 6.20, 0.84, 0.67, 0.83, 0.38)
+    spray(mut dst, plate, 11.72, 0.56, 1.14, 0.69, 0.78, 0.0)
+    spray(mut dst, plate, 13.75, 5.787, 0.18, 0.68, 0.46, -0.4)
+    spray(mut dst, plate, 14.15, 6.45, 1.19, 0.93, 1.48, 0.36)
+    spray(mut dst, plate, 19.65, 0.88, 0.71, 0.68, 0.43, -0.3)
+    spray(mut dst, plate, 20.55, 6.58, 0.95, 0.66, 1.47, 0.32)
+}
+
+/// Only the physical contacts and voice excite the same stone enclosure.
+/// The predelay leaves the dry attacks on the animation clock.
+priv fn banks(mut dst: sounds.AudioBuffer, events: sounds.AudioBuffer) {
+    let room = sounds.FdnReverb.from_hall(sounds.HallSpec {
+        t60_s: 2.1, predelay_ms: 61.0, damp: 0.65, size: 1.38,
+        width: 0.92, mod_depth: 0.11, hp_hz: 170.0
+    })
+    room.prepare(sounds.StreamSpec { rate: sounds.SampleRate.studio(), seed: 531 })
+    let block = sounds.StereoBlock {}
+    let key = sounds.StereoBlock {}
+    let meter = sounds.Meter {}
+    let pos = 0u64
+    while pos < events.frames() {
+        let n = std.num.min(sounds.QUANTUM, events.frames() - pos)
+        block.clear()
+        for i in 0..n {
+            block.l[i] = events.samples[2 * (pos + i)]
+            block.r[i] = events.samples[2 * (pos + i) + 1]
+        }
+        room.process(sounds.ProcessContext { frame: pos, lo: 0, hi: n }, key, mut block, mut meter)
+        for i in 0..n {
+            let j = 2 * (pos + i)
+            let t = (pos + i).to_f32() / sounds.SR_F32
+            let wet = 0.26 + 0.27 * sounds.smoothstep_f32(6.7, 8.8, t)
+            dst.samples[j] += events.samples[j] + wet * block.l[i]
+            dst.samples[j + 1] += events.samples[j + 1] + wet * block.r[i]
+        }
+        pos += n
+    }
+}
+
+/// Two laryngeal pulses drift apart. The water excites the same cavities
+/// as the pulses, so the voice emerges from the falls as they slow down.
+priv fn transform(src: sounds.AudioBuffer) -> sounds.AudioBuffer {
+    let dst = sounds.AudioBuffer.silent(sounds.SR, 42 * RATE)
+    let rate = sounds.SampleRate.studio()
+    let throat = sounds.RateBiquad.bandpass(rate, 337.0, 4.0)
+    let teeth = sounds.RateBiquad.bandpass(rate, 1460.0, 6.0)
+    let chest = sounds.RateBiquad.lowpass(rate, 170.0, 0.8)
+    let pos = 0.0f64
+    let a = 0.0f64
+    let b = 0.0f64
+    for i in 0..dst.frames() {
+        let sec = i.to_f64() / sounds.SR_F64
+        let t = sec.to_f32()
+        let dark = sounds.smoothstep_f32(5.65, 7.85, t)
+        let split = sounds.smoothstep_f32(6.99, 7.72, t) * (1.0 - sounds.smoothstep_f32(7.8, 8.24, t))
+        let gulp = sounds.smoothstep_f32(6.17, 6.94, t) * (1.0 - sounds.smoothstep_f32(7.05, 7.46, t))
+        let breath = 0.5 + 0.5 * (1.48 * t + 0.72 * (0.83 * t).sin()).sin()
+        let sway = 0.05 * (2.7 * t).sin() + 0.024 * (5.8 * t).sin()
+        let l = sample(src, pos, 0)
+        let r = sample(src, pos, 1)
+        pos += (1.0 + dark * (-0.68 + sway) - 0.17 * split).to_f64()
+
+        let hz = 86.0 - 35.0 * dark + 5.0 * breath + 21.0 * split + 30.0 * sway
+        a += TURN * hz.to_f64() / sounds.SR_F64
+        b += TURN * (hz + 1.32 + breath + 3.1 * split).to_f64() / sounds.SR_F64
+        let folds = (a.sin() + 0.77 * b.sin() + 0.32 * (a * 1.4142).sin()).to_f32()
+        let pulse = (4.0 * folds + 2.0 * (l + r)).tanh()
+        let rasp = 1.0 + split * 0.83 * (TURN * 47.0 * sec).sin().to_f32()
+        let air = (l + r) * 0.5
+        let snarl = throat.step(pulse + 3.0 * air) + 0.53 * teeth.step(pulse + air)
+        let voice = 0.08 * chest.step(folds) + (0.23 + split * 0.42) * snarl * rasp
+        let gain = dark * (0.19 + 0.22 * breath + 0.82 * split) * (1.0 - 0.85 * gulp)
+        // Thin the current beneath the long cry and let it return with the last bubbles.
+        let duck = 1.0 - 0.48 * sounds.smoothstep_f32(CRY_CUES[0].to_f32(), CRY_CUES[1].to_f32(), t) * (1.0 - sounds.smoothstep_f32(CRY_CUES[2].to_f32(), CRY_CUES[3].to_f32(), t))
+        let rush = (1.0 - 0.33 * dark) * (1.0 - 0.95 * gulp)
+        // Staggered reflections off the two banks.
+        for ear in 0..2 {
+            let delay = 4920 + ear * 2231
+            let echo = if i >= delay { dst.samples[(i - delay) * 2 + 1 - ear] } else { 0.0f32 }
+            let wet = if ear == 0 { l } else { r }
+            dst.samples[2 * i + ear] = (wet * rush + voice * gain) * duck + dark * 0.28 * echo
+        }
+    }
+    rift(mut dst, src)
+    rupture(mut dst)
+    // A moment of stillness as he draws breath. The Shepard layer runs
+    // through this opening, while the current retreats behind it.
+    for i in (18 * RATE)..(22 * RATE) {
+        let t = i.to_f32() / sounds.SR_F32
+        let intake = sounds.smoothstep_f32(18.6, 20.24, t) * (1.0 - sounds.smoothstep_f32(20.52, 21.96, t))
+        dst.samples[2 * i] *= 1.0 - 0.81 * intake
+        dst.samples[2 * i + 1] *= 1.0 - 0.81 * intake
+    }
+    dst
+}
+
+/// Fold the last two seconds into the lead-in immediately before loopStart.
+priv fn wrap(mut buf: sounds.AudioBuffer, length: u64) {
+    let n = 2 * RATE
+    for i in 0..n {
+        let fade = sounds.smoothstep_f32(0.0, n.to_f32(), i.to_f32())
+        for ear in 0..2 {
+            let j = 2 * (buf.frames() - n + i) + ear
+            buf.samples[j] = (1.0 - fade).sqrt() * buf.samples[j] + fade.sqrt() * buf.samples[j - 2 * length]
+        }
+    }
+}
+
+/// Check the actual browser loop region separately from the one-time intro.
+priv fn master(raw: sounds.AudioBuffer, seconds: u64, target: f32) -> sounds.AudioBuffer
+    needs { std.sys.Stdio } fails { sounds.SoundError } {
+    let buf = sounds.master_buffer_lufs(raw, target, -2.5)
+    let end = buf.samples.len()
+    let start = end - 2 * seconds * RATE
+    // Match the endpoint over the final 0.25 ms before MP3 encoding.
+    for i in 0..12 {
+        for ear in 0..2 {
+            let j = end - 24 + 2 * i + ear
+            buf.samples[j] = sounds.lerp_f32(buf.samples[j], buf.samples[start + ear],
+                sounds.smoothstep_f32(0.0, 11.0, i.to_f32()))
+        }
+    }
+    let report = sounds.verify.analyze_qa(buf, target, 0.45, -1.8)
+    std.sys.Stdio.eprintln(report.to_table())
+    let tail = sounds.AudioBuffer { sample_rate: sounds.SR, samples: buf.samples.slice(start, end) }
+    if !report.passed || tail.seam_delta() > 0.01 || sounds.verify.stitched_wrap_clicks(tail) > 0 {
+        fail sounds.sound_err("Master or loop check failed")
+    }
+    buf
+}
+
+/// Check the vocal before mixing in the landing and the distorted river.
+/// A 60 ms energy window ignores isolated glottal spikes and bubble pops.
+priv fn check_voice(name: str, voice: sounds.AudioBuffer, keys: [f64; 4])
+    needs { std.sys.Stdio } fails { sounds.SoundError } {
+    let window = RATE * 60 / 1000
+    let energy = 0.0f64
+    let best = 0.0f64
+    let peak = 0u64
+    for i in 0..voice.frames() {
+        for ear in 0..2 {
+            let j = 2 * i + ear
+            let x = voice.samples[j].to_f64()
+            energy += x * x
+            if i >= window {
+                let y = voice.samples[j - 2 * window].to_f64()
+                energy -= y * y
+            }
+        }
+        if i + 1 >= window && energy > best {
+            best = energy
+            peak = i + 1 - window / 2
+        }
+    }
+    let sec = keys[0] + peak.to_f64() / sounds.SR_F64
+    let jaw = vocal_open(keys, sec)
+    std.sys.Stdio.eprintln("$name peak at $sec s, jaw travel $jaw")
+    if best <= 0.0 || jaw < 0.90 {
+        fail sounds.sound_err("$name peak missed the open jaw")
+    }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.SystemFs, std.sys.SystemStdio } {
+        let water = river()
+        let scene = transform(water)
+        wrap(mut water, 20 * RATE)
+        try {
+            let plate = sounds.io.read_wav("water.wav")?
+            if plate.sample_rate != sounds.SR || plate.frames() < 8 * RATE {
+                fail sounds.sound_err("Expected at least 8 seconds of splash foley at 48 kHz")
+            }
+            let events = sounds.AudioBuffer.silent(sounds.SR, 30 * RATE)
+            crossings(mut events, plate)
+            for (name, keys, pitch, seed, level) in [
+                ("gasp", GASP_CUES, 0.60f32, 147u64, -20.0f32),
+                ("cry", CRY_CUES, 1.0, 293, -14.0)
+            ] {
+                let voice = scream(keys, pitch, seed)
+                check_voice(name, voice, keys)?
+                contact(mut events, voice, keys[0], 1.0, level)
+            }
+            banks(mut scene, events)
+            wrap(mut scene, IDLE_SECONDS * RATE)
+            // The rising tones already repeat exactly. Adding them after
+            // the water crossfade keeps their level even across the seam.
+            shepard(mut scene)
+            // Identical duration for the same animation. Move the weight
+            // between the spoken vowel, a low bark and a breaking shriek.
+            for (name, pitch, seed, weight) in [
+                ("gape", 0.89f32, 395u64, 1.0f32),
+                ("snarl", 0.62, 819, 2.1),
+                ("wail", 1.07, 1197, 0.78)
+            ] {
+                let bite = sounds.master_buffer_lufs(scream(BITE_CUES, pitch, seed, weight), -18.0, -4.5)
+                check_voice(name, bite, BITE_CUES)?
+                let qa = sounds.verify.analyze_qa(bite, -18.0, 0.45, -4.0)
+                std.sys.Stdio.eprintln(qa.to_table())
+                if !qa.passed { return 1 }
+                sounds.io.write_wav("target/$name.wav", bite)?
+            }
+            sounds.io.write_wav("target/ravine.wav", master(scene, IDLE_SECONDS, -19.0)?)?
+            sounds.io.write_wav("target/river.wav", master(water, 20, -20.0)?)?
+        } catch {
+            sounds.SoundError { detail } => { std.sys.Stdio.eprintln(detail); return 1 }
+        }
+        0
+    }
+}

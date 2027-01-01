@@ -1,0 +1,152 @@
+namespace sounds_examples.ravine
+
+/// Pull the two seconds of water leading into the breach out to 32 seconds.
+/// Smear the splash transients, then run two tape heads in opposite directions
+/// through the same frozen eddies. Only the clean river feeds this process.
+pub fn rift(mut dst: sounds.AudioBuffer, src: sounds.AudioBuffer) {
+    let rate = sounds.SampleRate.studio()
+    let bank = sounds.AudioBuffer { sample_rate: sounds.SR, samples: src.samples.slice(10 * RATE, 14 * RATE) }
+    let spec = sounds.StretchSpec { fft_size: 4096, phase_lock: false, transient_reset: false }
+    let haze = sounds.time_stretch_pv(sounds.time_stretch_pv(bank, 4.0, spec), 4.0, spec)
+    let layer = sounds.AudioBuffer.silent(sounds.SR, dst.frames())
+    for ear in 0..2 {
+        let side = if ear == 0 { -1.0f32 } else { 1.0f32 }
+        let forward = 2.0 * sounds.SR_F64
+        let reverse = 30.0 * sounds.SR_F64
+        let hollow = sounds.RateSvf.new()
+        let glass = sounds.RateSvf.new()
+        let cut = sounds.RateBiquad.highpass(rate, 154.0, 0.72)
+        let air = sounds.RateBiquad.lowpass(rate, 4900.0, 0.65)
+        for i in (6 * RATE)..dst.frames() {
+            let t = i.to_f32() / sounds.SR_F32
+            let split = sounds.smoothstep_f32(7.0, 7.66, t) * (1.0 - sounds.smoothstep_f32(7.81, 8.22, t))
+            let tide = (0.87 * t + 0.53 * (1.72 * t).sin() + side * 0.23).sin()
+            let flutter = (18.0 * t + 2.2 * (4.91 * t).sin() + 0.36 * side).sin()
+            let curl = (3.22 * t + 0.62 * side).sin()
+            // At the apex one layer almost stops as the other tears backwards.
+            forward += (0.39 + 0.16 * tide - 0.27 * split + 0.04 * flutter).to_f64()
+            reverse -= (0.58 + 0.18 * curl + split * (0.67 + 0.25 * flutter)).to_f64()
+            let drag = sample(haze, forward, ear)
+            let rip = sample(haze, reverse, 1 - ear)
+            if i % 48 == 0 {
+                hollow.set(rate, 264.0 + 70.0 * tide + 38.0 * curl - 97.0 * split, 31.0)
+                glass.set(rate, 1190.0 - 246.0 * tide + 1010.0 * split + 73.0 * flutter, 48.0)
+            }
+            let low = hollow.step_bp(drag)
+            let high = glass.step_bp(rip)
+            let fracture = split * (0.5 + 0.5 * flutter)
+            let grain = 0.70 * low + (0.26 + 0.46 * fracture) * high + (0.29 + fracture) * rip
+            let j = i * 2 + ear
+            let lag = 2 * (10987 + ear * 4710)
+            let trail = layer.samples[j - lag]
+            layer.samples[j] = air.step(cut.step((3.6 * grain + 0.52 * trail).tanh()))
+        }
+    }
+    let ghost = sounds.normalize_sfx_peak_rms(layer, -24.5, -9.0)
+    for i in (6 * RATE)..dst.frames() {
+        let t = i.to_f32() / sounds.SR_F32
+        let open = sounds.smoothstep_f32(7.0, 7.54, t)
+        let gasp = sounds.smoothstep_f32(8.0, 8.58, t) * (1.0 - sounds.smoothstep_f32(9.35, 10.62, t))
+        let cry = sounds.smoothstep_f32(19.9, 21.52, t) * (1.0 - sounds.smoothstep_f32(25.18, 27.32, t))
+        let drift = 0.81 + 0.19 * (1.42 * t + 0.65 * (0.64 * t).sin()).sin()
+        let level = open * drift * (1.0 - 0.58 * gasp - 0.76 * cry)
+        for ear in 0..2 {
+            let j = 2 * i + ear
+            dst.samples[j] = (1.0 - 0.28 * open) * dst.samples[j] + level * ghost.samples[j]
+        }
+    }
+}
+
+/// A deep saw cluster buckles as the body splits. Two roots beat against
+/// each other while a third drifts through a tritone. Keep the bass centered
+/// and throw only the torn upper edges out to the banks.
+pub fn rupture(mut dst: sounds.AudioBuffer) {
+    let rate = sounds.SampleRate.studio()
+    let root = sounds.PolyBlepOsc.new(0.21)
+    let rub = sounds.PolyBlepOsc.new(0.52)
+    let shear = sounds.PolyBlepOsc.new(0.07)
+    let cut = sounds.RateBiquad.highpass(rate, 32.0, 0.75)
+    let grit = sounds.RateSvf.new()
+    let edge = sounds.RateBiquad.bandpass(rate, 635.0, 0.92)
+    let jitter = sounds.RatePole.new()
+    jitter.set_lp(rate, 19.0)
+    let seed: u64 = 17129
+    for i in (6 * RATE)..(16 * RATE) {
+        let t = i.to_f32() / sounds.SR_F32
+        let lift = sounds.smoothstep_f32(7.022, 7.090, t)
+        let split = sounds.smoothstep_f32(7.36, 7.42, t)
+        let apex = sounds.smoothstep_f32(7.66, 7.69, t)
+        let fall = sounds.smoothstep_f32(7.94, 8.22, t)
+        // The tone breaks off ahead of the splash. A lower aftershock
+        // spreads out beneath the first gasp and dies away unevenly.
+        let recoil = sounds.smoothstep_f32(8.32, 8.40, t) * (1.0 - sounds.smoothstep_f32(8.59, 11.9, t))
+        let decay = sounds.smoothstep_f32(9.0, 10.5, t) * (1.0 - sounds.smoothstep_f32(10.5, 15.7, t))
+        let tear = (0.45 * lift + 0.28 * split + 0.27 * apex) * (1.0 - fall)
+        let drift = (9.0 * jitter.step_lp(sounds.rng_bipolar(mut seed))).tanh()
+        let strain = 0.5 + 0.5 * (32.5 * t + 2.7 * (9.1 * t).sin() + drift).sin()
+        let hz = 46.0 - 6.4 * split + 3.3 * apex - 5.8 * fall + 4.0 * drift
+        let a = root.step(.Saw, hz, 0.5)
+        let b = rub.step(.Saw, hz + 2.4 + 2.8 * tear + 1.1 * strain, 0.5)
+        let c = shear.step(.Saw, hz * 1.4142 + 4.3 * drift + 3.7 * a * tear, 0.5)
+        if i % 48 == 0 {
+            grit.set(rate, 325.0 + tear * (670.0 + 1520.0 * strain) + 430.0 * recoil, 0.77)
+        }
+        let scar = ((1.65 + tear) * (a + 0.87 * b + 0.92 * c + tear * a * c)).tanh()
+        let mid = cut.step(grit.step_lp(scar))
+        let side = 0.38 * edge.step(b - c)
+        let amount = (0.235 * tear + 0.091 * recoil + 0.048 * decay) * (0.61 + 0.39 * strain)
+        dst.samples[2 * i] += amount * (mid + side)
+        dst.samples[2 * i + 1] += amount * (mid - side)
+    }
+}
+
+/// Continuous Shepard–Risset rise. As the current slows, six voices
+/// climb an octave apart through a fixed log-frequency window. Each
+/// wraps from 2176 to 34 Hz only at zero gain and zero gain slope.
+pub fn shepard(mut dst: sounds.AudioBuffer) {
+    let phase = [0.0f64; 6]
+    let start = 5.56f64
+    let last_pos = [0.0f64; 6]
+    let lift = SPLASH_CUES[3] - 0.012 - start
+    let loop_s = IDLE_SECONDS.to_f64()
+    let cruise = 6.0 / loop_s
+    let rate = sounds.SampleRate.studio()
+    for i in rate.frames(start)..dst.frames() {
+        let sec = i.to_f64() / sounds.SR_F64
+        let t = sec.to_f32()
+        // Keep the steep initial climb. Ease its velocity down over the
+        // landing, then climb exactly six octaves per idle loop.
+        let u = ((sec - start) / lift).min(1.0)
+        let age = (sec - start - lift).max(0.0)
+        let slow = age.min(2.0)
+        let glide = (4.65 / lift - cruise) * slow * (1.0 - 0.25 * slow)
+        let ascent = 2.15 * u + 1.25 * u * u + cruise * age + glide
+        let orbit = TURN * sec / loop_s
+        let rise = sounds.smoothstep_f32(start.to_f32(), 6.48, t)
+        let split = sounds.smoothstep_f32(6.95, 7.72, t)
+        let settle = sounds.smoothstep_f32(8.045, SPLASH_CUES[3].to_f32(), t)
+        let gasp = vocal_open(GASP_CUES, sec).to_f32()
+        let cry = vocal_open(CRY_CUES, sec).to_f32()
+        let bed = (0.024 + 0.006 * orbit.sin().to_f32()) * (1.0 - 0.34 * gasp - 0.52 * cry)
+        let level = rise * sounds.lerp_f32(0.018 + 0.041 * split, bed, settle)
+        let mid = 0.0f64
+        let side = 0.0f64
+        for k in 0..6 {
+            let x = (ascent + k.to_f64()) / 6.0
+            let pos = x - x.floor()
+            // Restart each oscillator only as it crosses the silent edge.
+            // By the final pose every phase repeats on the same sample.
+            if pos < last_pos[k] { phase[k] = 0.0 }
+            last_pos[k] = pos
+            let hz = 34.0 * (pos * 6.0 * 0.6931471805599453).exp()
+            phase[k] += TURN * hz / sounds.SR_F64
+            let window = 0.5 - 0.5 * (TURN * pos).cos()
+            let tone = phase[k].sin() * window * window
+            mid += tone
+            // Keep the low end centered and spread the passing upper voices.
+            side += tone * 0.38 * pos * (TURN * pos + 3.0 * orbit).sin()
+        }
+        dst.samples[2 * i] += level * (mid + side).to_f32()
+        dst.samples[2 * i + 1] += level * (mid - side).to_f32()
+    }
+}

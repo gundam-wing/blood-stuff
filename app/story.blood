@@ -63,25 +63,9 @@ fn frame_of(tail:P3,dorsal:P3)->Quat {
 fn ramp(t:f64,a:f64,b:f64)->f64 { smooth((t-a)/(b-a)) }
 fn twitch(t:f64,id:f64)->f64 { noise(t*3.1,id*7.31)+0.55*noise(t*7.7,id*3.17+40.0) }
 
-// Bring the first visible torso and shoulder keys to the breach. The
-// vertex shader starts exposing each new shape at 1/7 of its growth.
-const LEAD:f64=4.6
 const FINALE:f64=46.0-LEAD
 const POOL_X:f64=-0.72
 const POOL_Y:f64=6.75
-const LEAP:f64=17.0
-
-// Retiming controls the camera, lighting and transformation. All physical
-// movement and water contact use unscaled playback seconds.
-const BREACH_SECONDS:f64=7.04
-// Speed through the first stretch, easing back to 1:1 for the crouch.
-const RUN_GAIN:f64=12.26
-fn story_clock(elapsed:f64)->f64 {
-    if elapsed>=9.21 {return elapsed+RUN_GAIN}
-    curve([0.0f64,1.84,2.96,3.68,4.12,4.62,5.48,6.36,BREACH_SECONDS,7.35,7.66,7.97,8.28,8.59,8.90,9.21,10.21],
-          [0.0f64,3.85,6.65,8.50,9.74,11.0,13.34,15.65,LEAP,17.80,18.70,19.57,20.29,20.81,21.16,21.47,22.47],elapsed)
-}
-
 @derive(Copy)
 struct Growth { body:f64=0.0,arms:f64=0.0,legs:f64=0.0,head:f64=0.0,hoses:f64=0.0,dread:f64=0.0 }
 fn growth(t:f64)->Growth {
@@ -290,10 +274,9 @@ fn Motion.perform(m:Motion,sec:f64,eye:P3)->Pose {
 }
 // A short voluntary gape layered on top of the standing, breathing pose.
 // The existing jaw transform also carries the teeth, tongue and saliva.
-const GAPE_DURATION:f64=1.12
 fn Pose.react(mut p:Pose,left:f64) {
     let t=GAPE_DURATION-left
-    let amount=ramp(t,0.0,0.32)*(1.0-ramp(t,0.50,GAPE_DURATION))
+    let amount=tap_open(t)
     if amount<=0.0 {return}
     let turn=p.turn[JAW].times(spin(p3(0.0,1.0,0.0),-0.89*amount))
     let pivot=p.place[JAW]
@@ -305,7 +288,7 @@ fn Pose.skull(mut p:Pose,t:f64,eye:P3,gh:f64,wake:f64,shake:f64) {
     let sip=0.075+0.028*s(t*4.8)+0.11*bell(t,8.9,0.45)+0.08*bell(t,11.9,0.5)
     // One gasp from the breach through the reach. Keep the later bite
     // and the eye movements on the same clock as the upright pose.
-    let jaw=curve([19.6f64,21.4,22.7,24.0,25.6,27.0,28.4,31.0,34.0,37.2,39.2,41.4,43.4,46.0],[0.10f64,0.28,0.50,0.62,0.86,0.40,0.48,0.24,0.08,0.10,1.02,0.96,0.15,0.13],face_time)
+    let jaw=jaw_angle(face_time)
     jaw=mix(sip,jaw,ramp(t,15.0,16.6))+0.12*shake*twitch(face_time,71.0)+0.010*s(face_time*1.75)*wake+0.022*wake*twitch(face_time*2.2,75.0)*ramp(face_time,38.5,39.5)*(1.0-ramp(face_time,41.0,42.0))
     let hinge=HINGE_F.lerp(HINGE_M,gh)
     let q=p.turn[0]

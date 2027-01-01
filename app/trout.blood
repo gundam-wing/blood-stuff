@@ -20,29 +20,6 @@ fn P3.unit(a:P3)->P3 {
 }
 fn P3.lerp(a:P3,b:P3,t:f64)->P3 { a.add(b.sub(a).mul(t)) }
 
-// Monotone cubic through a table. It never overshoots, so silhouettes stay
-// convex and animation tracks settle exactly on repeated keys.
-fn secant(xs:[f64],ys:[f64],i:u64)->f64 { (ys[i+1]-ys[i])/(xs[i+1]-xs[i]) }
-fn slope(xs:[f64],ys:[f64],i:u64)->f64 {
-    if i==0 { return secant(xs,ys,0) }
-    if i+1==xs.len() { return secant(xs,ys,i-1) }
-    let a=secant(xs,ys,i-1)
-    let b=secant(xs,ys,i)
-    if a*b<=0.0 { 0.0 } else { 2.0*a*b/(a+b) }
-}
-fn curve(xs:[f64],ys:[f64],x:f64)->f64 {
-    let n=xs.len()
-    if x<=xs[0] { return ys[0] }
-    if x>=xs[n-1] { return ys[n-1] }
-    let i:u64=0
-    while xs[i+1]<x { i+=1 }
-    let h=xs[i+1]-xs[i]
-    let t=(x-xs[i])/h
-    let u=1.0-t
-    let a=slope(xs,ys,i)*h
-    let b=slope(xs,ys,i+1)*h
-    u*u*(1.0+2.0*t)*ys[i]+t*u*u*a+t*t*(3.0-2.0*t)*ys[i+1]-t*t*u*b
-}
 fn bell(x:f64,at:f64,width:f64)->f64 {
     let q=(x-at)/width
     (-q*q).exp()
